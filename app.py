@@ -11,9 +11,38 @@ st.set_page_config(
     page_title="Pamasuka · Media Monitoring", page_icon="📊", layout="wide"
 )
 
+# --- KONSTANTA WARNA OPERATOR & TEKS PERSENTASE ---
+OPERATOR_COLORS = {
+    "telkomsel": "#dc2626",  # Merah
+    "xlsmart": "#1E3A8A",    # Biru tua
+    "xl": "#1E3A8A",         # Biru tua
+    "indosat": "#f97316",    # Orange
+    "lainnya": "#CBD5E1",    # Light grey
+}
+
+OPERATOR_TEXT_COLORS = {
+    "telkomsel": "#FFFFFF",  # Putih
+    "xlsmart": "#FFFFFF",    # Putih
+    "xl": "#FFFFFF",         # Putih
+    "indosat": "#FFFFFF",    # Putih
+    "lainnya": "#0F172A",    # Gelap (agar kontras di atas light grey)
+}
+
+
+def get_operator_colors(labels):
+  return [
+      OPERATOR_COLORS.get(str(lbl).strip().lower(), "#CBD5E1") for lbl in labels
+  ]
+
+
+def get_operator_text_colors(labels):
+  return [
+      OPERATOR_TEXT_COLORS.get(str(lbl).strip().lower(), "#0F172A")
+      for lbl in labels
+  ]
+
+
 # --- FUNGSI PEMBANTU KONVERSI EXCEL (.XLSX) ---
-
-
 def convert_df_to_excel(df):
   output = io.BytesIO()
   with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -245,14 +274,14 @@ def load_data(url):
             "https://url8.com",
         ],
         "tanggal": [
-            "2026-10-02",
-            "2026-10-05",
-            "2026-10-10",
-            "2026-10-15",
-            "2026-10-20",
-            "2026-10-22",
-            "2026-10-25",
-            "2026-10-28",
+            "2026-11-02",
+            "2026-11-05",
+            "2026-11-10",
+            "2026-11-15",
+            "2026-11-20",
+            "2026-11-22",
+            "2026-11-25",
+            "2026-11-28",
         ],
         "wilayah": [
             "kalimantan",
@@ -529,7 +558,7 @@ with m2:
 with m3:
   with st.container(border=True, key="metric_box_3"):
     st.markdown(
-        "<div class='metric-title'><span style='color:#7c3aed'>●</span>"
+        "<div class='metric-title'><span style='color:#1E3A8A'>●</span>"
         " XLSmart</div>",
         unsafe_allow_html=True,
     )
@@ -542,7 +571,7 @@ with m3:
 with m4:
   with st.container(border=True, key="metric_box_4"):
     st.markdown(
-        "<div class='metric-title'><span style='color:#d97706'>●</span>"
+        "<div class='metric-title'><span style='color:#f97316'>●</span>"
         " Indosat</div>",
         unsafe_allow_html=True,
     )
@@ -555,7 +584,7 @@ with m4:
 with m5:
   with st.container(border=True, key="metric_box_5"):
     st.markdown(
-        "<div class='metric-title'><span style='color:#94A3B8'>●</span>"
+        "<div class='metric-title'><span style='color:#CBD5E1'>●</span>"
         " Lainnya</div>",
         unsafe_allow_html=True,
     )
@@ -597,11 +626,13 @@ with c1:
     labels_sov = (
         list(sov_counts.index)
         if not sov_counts.empty
-        else ["Telkomsel", "Indosat", "XLSmart", "Lainnya"]
+        else ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
     )
     values_sov = (
         list(sov_counts.values) if not sov_counts.empty else [0, 0, 0, 0]
     )
+    colors_sov = get_operator_colors(labels_sov)
+    text_colors_sov = get_operator_text_colors(labels_sov)
     total_pamasuka_sov = len(df_pamasuka_sov)
 
     fig_sov = go.Figure(
@@ -611,7 +642,8 @@ with c1:
                 values=values_sov,
                 hole=0.65,
                 domain=dict(x=[0, 0.65]),
-                marker_colors=["#dc2626", "#d97706", "#7c3aed", "#94A3B8"],
+                marker_colors=colors_sov,
+                insidetextfont=dict(color=text_colors_sov),
                 marker=dict(line=dict(color="#ffffff", width=2)),
                 pull=[0.03] * len(labels_sov),
             )
@@ -775,9 +807,11 @@ def render_regional_pie_dynamic(wilayah_name, key_name):
   labels = (
       list(reg_counts.index)
       if not reg_counts.empty
-      else ["Telkomsel", "Indosat", "XLSmart", "Lainnya"]
+      else ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
   )
   values = list(reg_counts.values) if not reg_counts.empty else [0, 0, 0, 0]
+  colors = get_operator_colors(labels)
+  text_colors = get_operator_text_colors(labels)
 
   fig = go.Figure(
       data=[
@@ -786,7 +820,8 @@ def render_regional_pie_dynamic(wilayah_name, key_name):
               values=values,
               hole=0.65,
               domain=dict(x=[0, 0.65]),
-              marker_colors=["#dc2626", "#d97706", "#7c3aed", "#94A3B8"],
+              marker_colors=colors,
+              insidetextfont=dict(color=text_colors),
               marker=dict(line=dict(color="#ffffff", width=2)),
               pull=[0.03] * len(labels),
           )
