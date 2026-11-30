@@ -14,19 +14,32 @@ st.set_page_config(
 # --- KONSTANTA WARNA OPERATOR & TEKS PERSENTASE ---
 OPERATOR_COLORS = {
     "telkomsel": "#dc2626",  # Merah
-    "xlsmart": "#1E3A8A",    # Biru tua
-    "xl": "#1E3A8A",         # Biru tua
-    "indosat": "#f97316",    # Orange
-    "lainnya": "#CBD5E1",    # Light grey
+    "xlsmart": "#1E3A8A",  # Biru tua
+    "xl": "#1E3A8A",  # Biru tua
+    "indosat": "#f97316",  # Orange
+    "lainnya": "#CBD5E1",  # Light grey
 }
 
 OPERATOR_TEXT_COLORS = {
     "telkomsel": "#FFFFFF",  # Putih
-    "xlsmart": "#FFFFFF",    # Putih
-    "xl": "#FFFFFF",         # Putih
-    "indosat": "#FFFFFF",    # Putih
-    "lainnya": "#0F172A",    # Gelap (agar kontras di atas light grey)
+    "xlsmart": "#FFFFFF",  # Putih
+    "xl": "#FFFFFF",  # Putih
+    "indosat": "#FFFFFF",  # Putih
+    "lainnya": "#0F172A",  # Gelap (agar kontras di atas light grey)
 }
+
+
+def normalize_operator(val):
+  s = str(val).strip().lower()
+  if s == "telkomsel":
+    return "Telkomsel"
+  if s in ("xlsmart", "xl"):
+    return "XLSmart"
+  if s == "indosat":
+    return "Indosat"
+  if s == "lainnya":
+    return "Lainnya"
+  return str(val).strip()
 
 
 def get_operator_colors(labels):
@@ -40,6 +53,23 @@ def get_operator_text_colors(labels):
       OPERATOR_TEXT_COLORS.get(str(lbl).strip().lower(), "#0F172A")
       for lbl in labels
   ]
+
+
+def get_sorted_pie_data(series_op):
+  counts = series_op.value_counts()
+  if counts.empty:
+    labels = ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
+    values = [0, 0, 0, 0]
+  else:
+    sorted_items = sorted(counts.items(), key=lambda x: x[1], reverse=True)
+    labels = [item[0] for item in sorted_items]
+    values = [int(item[1]) for item in sorted_items]
+  return (
+      labels,
+      values,
+      get_operator_colors(labels),
+      get_operator_text_colors(labels),
+  )
 
 
 # --- FUNGSI PEMBANTU KONVERSI EXCEL (.XLSX) ---
@@ -239,6 +269,8 @@ def load_data(url):
     df.columns = [str(c).strip().lower() for c in df.columns]
     if "tanggal" in df.columns:
       df["tanggal"] = pd.to_datetime(df["tanggal"], errors="coerce")
+    if "operator" in df.columns:
+      df["operator"] = df["operator"].apply(normalize_operator)
     return df
   except Exception:
     data_dummy = {
@@ -316,6 +348,7 @@ def load_data(url):
     }
     df_dummy = pd.DataFrame(data_dummy)
     df_dummy["tanggal"] = pd.to_datetime(df_dummy["tanggal"])
+    df_dummy["operator"] = df_dummy["operator"].apply(normalize_operator)
     return df_dummy
 
 
@@ -414,7 +447,7 @@ save_current_state()
 df_filtered = df.copy()
 if pilihan_wilayah != "Area":
   df_filtered = df_filtered[
-      df_filtered["wilayah"].str.lower() == pilihan_wilayah.lower()
+      df_filtered["wilayah"].str.strip().str.lower() == pilihan_wilayah.lower()
   ]
 df_filtered = df_filtered[df_filtered["operator"].isin(operators)]
 
@@ -622,17 +655,9 @@ with c1:
         unsafe_allow_html=True,
     )
 
-    sov_counts = df_pamasuka_sov["operator"].value_counts()
-    labels_sov = (
-        list(sov_counts.index)
-        if not sov_counts.empty
-        else ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
+    labels_sov, values_sov, colors_sov, text_colors_sov = get_sorted_pie_data(
+        df_pamasuka_sov["operator"]
     )
-    values_sov = (
-        list(sov_counts.values) if not sov_counts.empty else [0, 0, 0, 0]
-    )
-    colors_sov = get_operator_colors(labels_sov)
-    text_colors_sov = get_operator_text_colors(labels_sov)
     total_pamasuka_sov = len(df_pamasuka_sov)
 
     fig_sov = go.Figure(
@@ -646,6 +671,9 @@ with c1:
                 insidetextfont=dict(color=text_colors_sov),
                 marker=dict(line=dict(color="#ffffff", width=2)),
                 pull=[0.03] * len(labels_sov),
+                sort=False,
+                direction="clockwise",
+                rotation=0,
             )
         ]
     )
@@ -800,18 +828,11 @@ w1, w2, w3 = st.columns(3)
 
 
 def render_regional_pie_dynamic(wilayah_name, key_name):
-  df_reg = df_filtered[df_filtered["wilayah"].str.lower() == wilayah_name.lower()]
+  df_reg = df_filtered[
+      df_filtered["wilayah"].str.strip().str.lower() == wilayah_name.lower()
+  ]
   total_reg = len(df_reg)
-
-  reg_counts = df_reg["operator"].value_counts()
-  labels = (
-      list(reg_counts.index)
-      if not reg_counts.empty
-      else ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
-  )
-  values = list(reg_counts.values) if not reg_counts.empty else [0, 0, 0, 0]
-  colors = get_operator_colors(labels)
-  text_colors = get_operator_text_colors(labels)
+  labels, values, colors, text_colors = get_sorted_pie_data(df_reg["operator"])
 
   fig = go.Figure(
       data=[
@@ -824,6 +845,9 @@ def render_regional_pie_dynamic(wilayah_name, key_name):
               insidetextfont=dict(color=text_colors),
               marker=dict(line=dict(color="#ffffff", width=2)),
               pull=[0.03] * len(labels),
+              sort=False,
+              direction="clockwise",
+              rotation=0,
           )
       ]
   )
