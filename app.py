@@ -1,5 +1,7 @@
 import contextlib
+import html
 import io
+import re
 import uuid
 import pandas as pd
 import plotly.express as px
@@ -169,6 +171,7 @@ st.markdown(
     /* Memastikan seluruh Card & Metric Box BERWARNA PUTIH SOLID */
     .st-key-card_sov_pamasuka, .st-key-card_kategori, .st-key-card_sentimen,
     .st-key-card_sul, .st-key-card_kal, .st-key-card_puma, .st-key-card_tabel,
+    .st-key-card_analisis,
     [class*="st-key-metric_box_"],
     [data-testid="stContainer"][data-baseweb="block"] {
         background-color: #FFFFFF !important;
@@ -260,6 +263,7 @@ def reset_filters():
 
 # --- LOAD DATA DARI GOOGLE SHEETS CSV ---
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5Y_Pk8R8CQApJ4Qx1XD5Dx7tbS5OC185PQQhji7fY6hp5PTPsV-2wMbnMqZBr5fREJFnjknLHrkGe/pub?gid=1142274170&single=true&output=csv"
+ANALYSIS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5Y_Pk8R8CQApJ4Qx1XD5Dx7tbS5OC185PQQhji7fY6hp5PTPsV-2wMbnMqZBr5fREJFnjknLHrkGe/pub?gid=1049030224&single=true&output=csv"
 
 
 @st.cache_data(ttl=300)
@@ -352,7 +356,33 @@ def load_data(url):
     return df_dummy
 
 
+@st.cache_data(ttl=300)
+def load_weekly_analysis(url):
+  try:
+    df_an = pd.read_csv(url)
+    df_an.columns = [str(c).strip().lower() for c in df_an.columns]
+    if not df_an.empty:
+      row = df_an.iloc[0]
+      return {
+          "periode": str(row.get("periode", "-")).strip(),
+          "updated_at": str(row.get("updated_at", "-")).strip(),
+          "text": str(row.get("analisis_teks", "")).strip(),
+      }
+  except Exception:
+    pass
+  return {
+      "periode": "7 Hari Terakhir",
+      "updated_at": "-",
+      "text": (
+          "Ringkasan analisis mingguan belum tersedia. Pastikan tab"
+          " Analisis_Mingguan sudah dipublikasikan sebagai CSV dan URL telah"
+          " dipasang."
+      ),
+  }
+
+
 df = load_data(SHEET_CSV_URL)
+weekly_analysis = load_weekly_analysis(ANALYSIS_CSV_URL)
 
 if not st.session_state.history_state:
   save_current_state()
@@ -973,3 +1003,51 @@ with st.container(border=True, key="card_tabel"):
       )
   else:
     st.info("Tidak ada data berita yang cocok dengan filter yang dipilih.")
+
+# =========================================================================
+# 3. ANALISIS & REKOMENDASI MINGGUAN (AI INSIGHT)
+# =========================================================================
+st.markdown("<div style='margin-top: 25px;'></div>", unsafe_allow_html=True)
+
+col_an_title, col_an_meta = st.columns([3, 1.3])
+with col_an_title:
+  st.markdown(
+      "<h3 style='font-size: 20px; font-weight: 700; color: #0F172A;"
+      " margin-bottom: 2px;'>Analisis &amp; Strategi Mingguan</h3>",
+      unsafe_allow_html=True,
+  )
+  st.markdown(
+      "<p style='font-size: 12px; color: #64748B; margin-bottom: 10px;'>Ringkasan"
+      " otomatis sebaran topik kompetitor dan rekomendasi strategi 7 hari"
+      " terakhir.</p>",
+      unsafe_allow_html=True,
+  )
+with col_an_meta:
+  st.markdown(
+      f"<div style='text-align: right; padding-top: 6px;'>"
+      f"<span style='background: #E2E8F0; color: #334155; font-size: 11px;"
+      f" font-weight: 600; padding: 4px 10px; border-radius: 6px;'>"
+      f"📅 {html.escape(weekly_analysis['periode'])}</span>"
+      f"<div style='font-size: 10.5px; color: #94A3B8; margin-top: 4px;'>"
+      f"Diperbarui: {html.escape(weekly_analysis['updated_at'])}</div>"
+      f"</div>",
+      unsafe_allow_html=True,
+  )
+
+with st.container(border=True, key="card_analisis"):
+  raw_paragraphs = [
+      p.strip() for p in weekly_analysis["text"].split("\n") if p.strip()
+  ]
+  formatted_paragraphs = []
+  for p in raw_paragraphs:
+    safe_p = html.escape(p)
+    safe_p = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_p)
+    formatted_paragraphs.append(
+        f"<p style='font-size: 13.5px; line-height: 1.65; color: #1E293B;"
+        f" margin-bottom: 10px;'>{safe_p}</p>"
+    )
+
+  st.markdown(
+      f"<div style='width: 100%;'>{''.join(formatted_paragraphs)}</div>",
+      unsafe_allow_html=True,
+  )
