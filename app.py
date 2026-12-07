@@ -204,8 +204,8 @@ if "filter_wilayah" not in st.session_state:
   st.session_state.filter_wilayah = "Area"
 if "filter_periode" not in st.session_state:
   st.session_state.filter_periode = [
-      pd.to_datetime("2026-11-01"),
-      pd.to_datetime("2026-11-30"),
+      pd.to_datetime("2026-12-01"),
+      pd.to_datetime("2026-12-31"),
   ]
 if "op_telkomsel" not in st.session_state:
   st.session_state.op_telkomsel = True
