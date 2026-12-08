@@ -1185,7 +1185,7 @@ with st.container(border=True, key="card_diag_1"):
 
 st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
 
-# --- BARIS 2 GRAFIK: BATTLEGROUND KATEGORI & SURPLUS/DEFISIT (50 / 50) ---
+# --- BARIS 2 GRAFIK: BATTLEGROUND KATEGORI & SURPLUS/DEFISIT (50 / 50, SAMA TINGGI) ---
 d2, d3 = st.columns(2)
 
 with d2:
@@ -1196,7 +1196,7 @@ with d2:
         unsafe_allow_html=True,
     )
     st.markdown(
-        "<div style='font-size: 11px; color: #64748B; margin-bottom: 6px;'>Pangsa"
+        "<div style='font-size: 11px; color: #64748B; margin-bottom: 4px;'>Pangsa"
         " operator per topik terhadap garis batas 70%</div>",
         unsafe_allow_html=True,
     )
@@ -1219,12 +1219,14 @@ with d2:
                 x=pcts,
                 name=op_name,
                 orientation="h",
+                width=0.72,
                 marker_color=OPERATOR_COLORS[op_name.lower()],
                 text=[f"{p:.0f}%" if p >= 10 else "" for p in pcts],
                 textposition="inside",
                 insidetextanchor="middle",
+                constraintext="none",
                 textfont=dict(
-                    size=10.5,
+                    size=9.5,
                     color=OPERATOR_TEXT_COLORS[op_name.lower()],
                     weight="bold",
                 ),
@@ -1240,16 +1242,16 @@ with d2:
       )
       fig_battle.add_annotation(
           x=70,
-          y=1.08,
+          y=1.11,
           yref="paper",
           text="Target 70%",
           showarrow=False,
-          font=dict(size=10.5, color="#0F172A", weight="bold"),
+          font=dict(size=10, color="#0F172A", weight="bold"),
       )
       fig_battle.update_layout(
           barmode="stack",
-          height=268,
-          margin=dict(t=28, b=8, l=8, r=8),
+          height=195,
+          margin=dict(t=26, b=6, l=8, r=12),
           showlegend=False,
           xaxis=dict(
               range=[0, 100],
@@ -1276,106 +1278,11 @@ with d3:
         unsafe_allow_html=True,
     )
     st.markdown(
-        "<div style='font-size: 11px; color: #64748B; margin-bottom: 4px;'>Posisi"
-        " agregat Area 4 vs. selisih kuota berita per sub-wilayah</div>",
+        "<div style='font-size: 11px; color: #64748B; margin-bottom: 4px;'>Selisih"
+        " berita Telkomsel vs batas minimal 70% per wilayah</div>",
         unsafe_allow_html=True,
     )
     if not df_7d.empty:
-      # 1. GRAFIK ATAS: TOTAL AREA 4 (2 ELEMEN: TELKOMSEL VS KOMPETITOR + GARIS 70%)
-      tot_area = len(df_7d)
-      tsel_area = len(df_7d[df_7d["operator"] == "Telkomsel"])
-      comp_area = tot_area - tsel_area
-      tsel_area_pct = (tsel_area / tot_area * 100.0) if tot_area > 0 else 0.0
-      comp_area_pct = (comp_area / tot_area * 100.0) if tot_area > 0 else 0.0
-      needed_area = math.ceil((0.7 / 0.3) * comp_area)
-      delta_area = tsel_area - needed_area
-      delta_area_lbl = (
-          f"Surplus +{delta_area}" if delta_area >= 0 else f"Defisit {delta_area}"
-      )
-
-      fig_area4 = go.Figure()
-      fig_area4.add_trace(
-          go.Bar(
-              y=["Total Area 4"],
-              x=[round(tsel_area_pct, 1)],
-              name="Telkomsel",
-              orientation="h",
-              marker_color="#dc2626",
-              text=[
-                  f"Telkomsel {tsel_area_pct:.1f}% ({tsel_area})"
-                  if tsel_area_pct >= 25
-                  else f"{tsel_area_pct:.0f}%"
-              ],
-              textposition="inside",
-              insidetextanchor="middle",
-              textfont=dict(size=10.5, color="#FFFFFF", weight="bold"),
-              hovertemplate=(
-                  f"<b>Telkomsel (Area 4)</b><br>{tsel_area} dari {tot_area}"
-                  f" berita ({tsel_area_pct:.1f}%)<br>{delta_area_lbl}"
-                  " berita vs target 70%<extra></extra>"
-              ),
-          )
-      )
-      fig_area4.add_trace(
-          go.Bar(
-              y=["Total Area 4"],
-              x=[round(comp_area_pct, 1)],
-              name="Kompetitor",
-              orientation="h",
-              marker_color="#94A3B8",
-              text=[
-                  f"Kompetitor {comp_area_pct:.1f}% ({comp_area})"
-                  if comp_area_pct >= 25
-                  else f"{comp_area_pct:.0f}%"
-              ],
-              textposition="inside",
-              insidetextanchor="middle",
-              textfont=dict(size=10.5, color="#FFFFFF", weight="bold"),
-              hovertemplate=(
-                  f"<b>Kompetitor (Area 4)</b><br>{comp_area} dari {tot_area}"
-                  f" berita ({comp_area_pct:.1f}%)<extra></extra>"
-              ),
-          )
-      )
-      fig_area4.add_vline(
-          x=70, line_width=2, line_dash="dash", line_color="#0F172A"
-      )
-      fig_area4.add_annotation(
-          x=70,
-          y=1.28,
-          yref="paper",
-          text="Target 70%",
-          showarrow=False,
-          font=dict(size=10, color="#0F172A", weight="bold"),
-      )
-      fig_area4.update_layout(
-          barmode="stack",
-          height=82,
-          margin=dict(t=24, b=4, l=8, r=8),
-          showlegend=False,
-          xaxis=dict(
-              range=[0, 100],
-              ticksuffix="%",
-              showgrid=False,
-              tickfont=dict(size=9.5),
-          ),
-          yaxis=dict(tickfont=dict(size=11, color="#0F172A", weight="bold")),
-          paper_bgcolor="rgba(0,0,0,0)",
-          plot_bgcolor="rgba(0,0,0,0)",
-      )
-      st.plotly_chart(
-          fig_area4, use_container_width=True, key="chart_diag_area4_bar"
-      )
-
-      st.markdown(
-          "<div style='font-size: 10.5px; font-weight: 600; color: #64748B;"
-          " border-top: 1px solid #F1F5F9; padding-top: 6px;"
-          " margin-top: 2px;'>Surplus / Defisit per Sub-Wilayah (jumlah berita"
-          " vs batas 70%)</div>",
-          unsafe_allow_html=True,
-      )
-
-      # 2. GRAFIK BAWAH: SURPLUS / DEFISIT SULAWESI - KALIMANTAN - PUMA
       scopes = [
           ("Puma", df_7d[df_7d["wilayah_std"] == "Puma"]),
           ("Kalimantan", df_7d[df_7d["wilayah_std"] == "Kalimantan"]),
@@ -1410,6 +1317,7 @@ with d3:
                   y=y_scopes,
                   x=deltas,
                   orientation="h",
+                  width=0.66,
                   marker_color=bar_colors,
                   text=bar_texts,
                   textposition="outside",
@@ -1424,14 +1332,22 @@ with d3:
           ]
       )
       fig_quota.add_vline(x=0, line_width=1.5, line_color="#64748B")
+      fig_quota.add_annotation(
+          x=0,
+          y=1.11,
+          yref="paper",
+          text="Batas 70%",
+          showarrow=False,
+          font=dict(size=10, color="#64748B", weight="bold"),
+      )
       fig_quota.update_layout(
-          height=162,
-          margin=dict(t=8, b=4, l=8, r=18),
+          height=195,
+          margin=dict(t=26, b=6, l=8, r=20),
           xaxis=dict(
               range=[-max_abs * 1.4, max_abs * 1.4],
               showgrid=True,
               gridcolor="#F1F5F9",
-              tickfont=dict(size=9.5),
+              tickfont=dict(size=10),
               zeroline=False,
           ),
           yaxis=dict(tickfont=dict(size=11)),
