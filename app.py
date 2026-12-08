@@ -1,6 +1,7 @@
 import contextlib
 import html
 import io
+import math
 import re
 import uuid
 import pandas as pd
@@ -33,15 +34,37 @@ OPERATOR_TEXT_COLORS = {
 
 def normalize_operator(val):
   s = str(val).strip().lower()
-  if s == "telkomsel":
+  if "telkomsel" in s or "tsel" in s:
     return "Telkomsel"
-  if s in ("xlsmart", "xl"):
+  if "xl" in s or "smartfren" in s or "axis" in s:
     return "XLSmart"
-  if s == "indosat":
+  if "indosat" in s or "im3" in s or "tri" in s or "ioh" in s:
     return "Indosat"
   if s == "lainnya":
     return "Lainnya"
-  return str(val).strip()
+  return "Lainnya" if not s or s == "nan" else str(val).strip()
+
+
+def normalize_wilayah_std(val):
+  s = str(val).strip().lower()
+  if "sulawesi" in s:
+    return "Sulawesi"
+  if "kalimantan" in s:
+    return "Kalimantan"
+  if "puma" in s or "papua" in s or "maluku" in s:
+    return "Puma"
+  return "Lainnya"
+
+
+def normalize_kategori_std(val):
+  s = str(val).strip().lower()
+  if "corporate" in s:
+    return "Corporate Image"
+  if "sales" in s:
+    return "Sales"
+  if "network" in s:
+    return "Network"
+  return "Others"
 
 
 def get_operator_colors(labels):
@@ -171,7 +194,8 @@ st.markdown(
     /* Memastikan seluruh Card & Metric Box BERWARNA PUTIH SOLID */
     .st-key-card_sov_pamasuka, .st-key-card_kategori, .st-key-card_sentimen,
     .st-key-card_sul, .st-key-card_kal, .st-key-card_puma, .st-key-card_tabel,
-    .st-key-card_analisis,
+    .st-key-card_diag_1, .st-key-card_diag_2, .st-key-card_diag_3,
+    .st-key-card_analisis_p1, .st-key-card_analisis_p2,
     [class*="st-key-metric_box_"],
     [data-testid="stContainer"][data-baseweb="block"] {
         background-color: #FFFFFF !important;
@@ -194,72 +218,34 @@ st.markdown(
         font-weight: 700;
         color: #0F172A;
     }
+    .an-headline-box {
+        background-color: #F8FAFC;
+        border-left: 3.5px solid #dc2626;
+        padding: 10px 14px;
+        border-radius: 0 8px 8px 0;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #0F172A;
+        line-height: 1.55;
+        margin-bottom: 14px;
+    }
+    .an-headline-box.strategy {
+        border-left-color: #1E3A8A;
+    }
+    .an-bullet-list {
+        margin: 0;
+        padding-left: 18px;
+        color: #334155;
+        font-size: 13px;
+        line-height: 1.65;
+    }
+    .an-bullet-list li {
+        margin-bottom: 8px;
+    }
     </style>
 """,
     unsafe_allow_html=True,
 )
-
-# --- INISIALISASI SESSION STATE & HISTORY ---
-if "filter_wilayah" not in st.session_state:
-  st.session_state.filter_wilayah = "Area"
-if "filter_periode" not in st.session_state:
-  st.session_state.filter_periode = [
-      pd.to_datetime("2026-12-01"),
-      pd.to_datetime("2026-12-31"),
-  ]
-if "op_telkomsel" not in st.session_state:
-  st.session_state.op_telkomsel = True
-if "op_xlsmart" not in st.session_state:
-  st.session_state.op_xlsmart = True
-if "op_indosat" not in st.session_state:
-  st.session_state.op_indosat = True
-if "op_lainnya" not in st.session_state:
-  st.session_state.op_lainnya = True
-
-if "history_state" not in st.session_state:
-  st.session_state.history_state = []
-
-
-def save_current_state():
-  current_snapshot = {
-      "wilayah": st.session_state.filter_wilayah,
-      "periode": st.session_state.filter_periode,
-      "tsel": st.session_state.op_telkomsel,
-      "xl": st.session_state.op_xlsmart,
-      "isat": st.session_state.op_indosat,
-      "lainnya": st.session_state.op_lainnya,
-  }
-  if (
-      not st.session_state.history_state
-      or st.session_state.history_state[-1] != current_snapshot
-  ):
-    st.session_state.history_state.append(current_snapshot)
-
-
-def go_back():
-  if len(st.session_state.history_state) > 1:
-    st.session_state.history_state.pop()
-    prev_state = st.session_state.history_state[-1]
-    st.session_state.filter_wilayah = prev_state["wilayah"]
-    st.session_state.filter_periode = prev_state["periode"]
-    st.session_state.op_telkomsel = prev_state["tsel"]
-    st.session_state.op_xlsmart = prev_state["xl"]
-    st.session_state.op_indosat = prev_state["isat"]
-    st.session_state.op_lainnya = prev_state["lainnya"]
-
-
-def reset_filters():
-  st.session_state.filter_wilayah = "Area"
-  st.session_state.filter_periode = [
-      pd.to_datetime("2026-11-01"),
-      pd.to_datetime("2026-11-30"),
-  ]
-  st.session_state.op_telkomsel = True
-  st.session_state.op_xlsmart = True
-  st.session_state.op_indosat = True
-  st.session_state.op_lainnya = True
-  st.session_state.history_state.clear()
-
 
 # --- LOAD DATA DARI GOOGLE SHEETS CSV ---
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5Y_Pk8R8CQApJ4Qx1XD5Dx7tbS5OC185PQQhji7fY6hp5PTPsV-2wMbnMqZBr5fREJFnjknLHrkGe/pub?gid=1142274170&single=true&output=csv"
@@ -310,14 +296,14 @@ def load_data(url):
             "https://url8.com",
         ],
         "tanggal": [
-            "2026-11-02",
-            "2026-11-05",
-            "2026-11-10",
-            "2026-11-15",
-            "2026-11-20",
-            "2026-11-22",
-            "2026-11-25",
-            "2026-11-28",
+            "2026-12-02",
+            "2026-12-03",
+            "2026-12-04",
+            "2026-12-05",
+            "2026-12-06",
+            "2026-12-07",
+            "2026-12-08",
+            "2026-12-08",
         ],
         "wilayah": [
             "kalimantan",
@@ -363,26 +349,117 @@ def load_weekly_analysis(url):
     df_an.columns = [str(c).strip().lower() for c in df_an.columns]
     if not df_an.empty:
       row = df_an.iloc[0]
-      return {
-          "periode": str(row.get("periode", "-")).strip(),
-          "updated_at": str(row.get("updated_at", "-")).strip(),
-          "text": str(row.get("analisis_teks", "")).strip(),
-      }
+      p1_head = str(row.get("poin1_headline", "")).strip()
+      p1_bul = str(row.get("poin1_bullets", "")).strip()
+      p2_head = str(row.get("poin2_headline", "")).strip()
+      p2_bul = str(row.get("poin2_bullets", "")).strip()
+      if p1_head or p1_bul or p2_head or p2_bul:
+        return {
+            "periode": str(row.get("periode", "-")).strip(),
+            "updated_at": str(row.get("updated_at", "-")).strip(),
+            "p1_headline": p1_head,
+            "p1_bullets": [b.strip() for b in p1_bul.split("\n") if b.strip()],
+            "p2_headline": p2_head,
+            "p2_bullets": [b.strip() for b in p2_bul.split("\n") if b.strip()],
+        }
   except Exception:
     pass
   return {
       "periode": "7 Hari Terakhir",
       "updated_at": "-",
-      "text": (
-          "Ringkasan analisis mingguan belum tersedia. Pastikan tab"
-          " Analisis_Mingguan sudah dipublikasikan sebagai CSV dan URL telah"
-          " dipasang."
+      "p1_headline": (
+          "Ringkasan peta dominasi topik minggu ini belum tersedia di tab"
+          " Analisis_Mingguan."
       ),
+      "p1_bullets": [
+          "**Status Sinkronisasi:** Jalankan fungsi"
+          " generateAnalisisMingguanPamasuka di Google Apps Script untuk"
+          " mengisi kolom A2:F2."
+      ],
+      "p2_headline": (
+          "Rekomendasi taktis menuju ≥70% Share of Voice akan muncul otomatis"
+          " setelah skrip dijalankan."
+      ),
+      "p2_bullets": [
+          "**Langkah Berikutnya:** Pastikan tab Analisis_Mingguan sudah"
+          " memiliki header periode, updated_at, poin1_headline,"
+          " poin1_bullets, poin2_headline, dan poin2_bullets."
+      ],
   }
+
+
+def get_default_date_range(dataframe):
+  start = pd.to_datetime("2026-12-01")
+  today_wita = (
+      pd.Timestamp.now(tz="Asia/Makassar").tz_localize(None).normalize()
+  )
+  if "tanggal" in dataframe.columns and dataframe["tanggal"].notna().any():
+    max_dt = dataframe["tanggal"].max().normalize()
+    end = max(start, today_wita, max_dt)
+  else:
+    end = max(start, today_wita)
+  return [start, end]
 
 
 df = load_data(SHEET_CSV_URL)
 weekly_analysis = load_weekly_analysis(ANALYSIS_CSV_URL)
+DEFAULT_PERIODE = get_default_date_range(df)
+
+# --- INISIALISASI SESSION STATE & HISTORY ---
+if "filter_wilayah" not in st.session_state:
+  st.session_state.filter_wilayah = "Area"
+if "filter_periode" not in st.session_state:
+  st.session_state.filter_periode = DEFAULT_PERIODE.copy()
+if "op_telkomsel" not in st.session_state:
+  st.session_state.op_telkomsel = True
+if "op_xlsmart" not in st.session_state:
+  st.session_state.op_xlsmart = True
+if "op_indosat" not in st.session_state:
+  st.session_state.op_indosat = True
+if "op_lainnya" not in st.session_state:
+  st.session_state.op_lainnya = True
+
+if "history_state" not in st.session_state:
+  st.session_state.history_state = []
+
+
+def save_current_state():
+  current_snapshot = {
+      "wilayah": st.session_state.filter_wilayah,
+      "periode": st.session_state.filter_periode,
+      "tsel": st.session_state.op_telkomsel,
+      "xl": st.session_state.op_xlsmart,
+      "isat": st.session_state.op_indosat,
+      "lainnya": st.session_state.op_lainnya,
+  }
+  if (
+      not st.session_state.history_state
+      or st.session_state.history_state[-1] != current_snapshot
+  ):
+    st.session_state.history_state.append(current_snapshot)
+
+
+def go_back():
+  if len(st.session_state.history_state) > 1:
+    st.session_state.history_state.pop()
+    prev_state = st.session_state.history_state[-1]
+    st.session_state.filter_wilayah = prev_state["wilayah"]
+    st.session_state.filter_periode = prev_state["periode"]
+    st.session_state.op_telkomsel = prev_state["tsel"]
+    st.session_state.op_xlsmart = prev_state["xl"]
+    st.session_state.op_indosat = prev_state["isat"]
+    st.session_state.op_lainnya = prev_state["lainnya"]
+
+
+def reset_filters():
+  st.session_state.filter_wilayah = "Area"
+  st.session_state.filter_periode = DEFAULT_PERIODE.copy()
+  st.session_state.op_telkomsel = True
+  st.session_state.op_xlsmart = True
+  st.session_state.op_indosat = True
+  st.session_state.op_lainnya = True
+  st.session_state.history_state.clear()
+
 
 if not st.session_state.history_state:
   save_current_state()
@@ -487,10 +564,8 @@ if (
     and "tanggal" in df_filtered.columns
 ):
   start_date, end_date = pd.to_datetime(periode[0]), pd.to_datetime(periode[1])
-  df_filtered = df_filtered[
-      (df_filtered["tanggal"] >= start_date)
-      & (df_filtered["tanggal"] <= end_date)
-  ]
+  tgl_norm = df_filtered["tanggal"].dt.normalize()
+  df_filtered = df_filtered[(tgl_norm >= start_date) & (tgl_norm <= end_date)]
 
 df_pamasuka_sov = df.copy()
 df_pamasuka_sov = df_pamasuka_sov[df_pamasuka_sov["operator"].isin(operators)]
@@ -500,9 +575,9 @@ if (
     and "tanggal" in df_pamasuka_sov.columns
 ):
   start_date, end_date = pd.to_datetime(periode[0]), pd.to_datetime(periode[1])
+  tgl_norm_sov = df_pamasuka_sov["tanggal"].dt.normalize()
   df_pamasuka_sov = df_pamasuka_sov[
-      (df_pamasuka_sov["tanggal"] >= start_date)
-      & (df_pamasuka_sov["tanggal"] <= end_date)
+      (tgl_norm_sov >= start_date) & (tgl_norm_sov <= end_date)
   ]
 
 
@@ -1005,9 +1080,9 @@ with st.container(border=True, key="card_tabel"):
     st.info("Tidak ada data berita yang cocok dengan filter yang dipilih.")
 
 # =========================================================================
-# 3. ANALISIS & REKOMENDASI MINGGUAN (AI INSIGHT)
+# 3. ANALISIS & STRATEGI MINGGUAN (3 GRAFIK DIAGNOSTIK + 2 KARTU AI)
 # =========================================================================
-st.markdown("<div style='margin-top: 25px;'></div>", unsafe_allow_html=True)
+st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
 
 col_an_title, col_an_meta = st.columns([3, 1.3])
 with col_an_title:
@@ -1017,9 +1092,9 @@ with col_an_title:
       unsafe_allow_html=True,
   )
   st.markdown(
-      "<p style='font-size: 12px; color: #64748B; margin-bottom: 10px;'>Ringkasan"
-      " otomatis sebaran topik kompetitor dan rekomendasi strategi 7 hari"
-      " terakhir.</p>",
+      "<p style='font-size: 12px; color: #64748B; margin-bottom: 12px;'>Diagnostik"
+      " 7 hari terakhir (sinkron dengan data AI) &amp; rekomendasi taktis menuju"
+      " ≥70% Share of Voice.</p>",
       unsafe_allow_html=True,
   )
 with col_an_meta:
@@ -1034,20 +1109,386 @@ with col_an_meta:
       unsafe_allow_html=True,
   )
 
-with st.container(border=True, key="card_analisis"):
-  raw_paragraphs = [
-      p.strip() for p in weekly_analysis["text"].split("\n") if p.strip()
-  ]
-  formatted_paragraphs = []
-  for p in raw_paragraphs:
-    safe_p = html.escape(p)
-    safe_p = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_p)
-    formatted_paragraphs.append(
-        f"<p style='font-size: 13.5px; line-height: 1.65; color: #1E293B;"
-        f" margin-bottom: 10px;'>{safe_p}</p>"
-    )
+# Siapkan irisan tepat 7 hari terakhir dari df utama (identik dengan AnalisisMingguan.gs)
+df_7d = pd.DataFrame()
+if "tanggal" in df.columns and df["tanggal"].notna().any():
+  df_valid_dt = df[df["tanggal"].notna()].copy()
+  df_valid_dt["tgl_day"] = df_valid_dt["tanggal"].dt.normalize()
+  latest_7d = df_valid_dt["tgl_day"].max()
+  start_7d = latest_7d - pd.Timedelta(days=6)
+  df_7d = df_valid_dt[
+      (df_valid_dt["tgl_day"] >= start_7d) & (df_valid_dt["tgl_day"] <= latest_7d)
+  ].copy()
+  df_7d["wilayah_std"] = df_7d["wilayah"].apply(normalize_wilayah_std)
+  df_7d["kategori_std"] = df_7d["kategori berita"].apply(normalize_kategori_std)
 
+# --- BARIS 1 GRAFIK: TREN HARIAN 7 HARI TERAKHIR (100% WIDTH CONTAINER) ---
+with st.container(border=True, key="card_diag_1"):
   st.markdown(
-      f"<div style='width: 100%;'>{''.join(formatted_paragraphs)}</div>",
+      "<div style='font-size: 15px; font-weight: 600; color: #0F172A;'>Tren"
+      " Harian 7 Hari Terakhir</div>",
       unsafe_allow_html=True,
   )
+  st.markdown(
+      "<div style='font-size: 11px; color: #64748B; margin-bottom: 6px;'>Deteksi"
+      " pola PR blast serentak vs. rilis organik harian di seluruh Area 4</div>",
+      unsafe_allow_html=True,
+  )
+  if not df_7d.empty:
+    date_axis = pd.date_range(start_7d, latest_7d, freq="D")
+    x_labels = [d.strftime("%d %b") for d in date_axis]
+    fig_trend = go.Figure()
+    for op_name in ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]:
+      sub_op = df_7d[df_7d["operator"] == op_name]
+      counts_by_day = sub_op.groupby("tgl_day").size()
+      y_vals = [int(counts_by_day.get(d, 0)) for d in date_axis]
+      fig_trend.add_trace(
+          go.Scatter(
+              x=x_labels,
+              y=y_vals,
+              name=op_name,
+              mode="lines+markers+text",
+              text=[str(v) if v > 0 else "" for v in y_vals],
+              textposition="top center",
+              textfont=dict(size=10, color=OPERATOR_COLORS[op_name.lower()]),
+              line=dict(
+                  color=OPERATOR_COLORS[op_name.lower()],
+                  width=2.8 if op_name == "Telkomsel" else 2.0,
+              ),
+              marker=dict(size=7),
+          )
+      )
+    fig_trend.update_layout(
+        height=230,
+        margin=dict(t=32, b=8, l=12, r=12),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.04,
+            x=0,
+            font=dict(size=11),
+        ),
+        xaxis=dict(showgrid=False, tickfont=dict(size=11)),
+        yaxis=dict(
+            showgrid=True,
+            gridcolor="#F1F5F9",
+            tickfont=dict(size=10.5),
+            rangemode="tozero",
+        ),
+        hovermode="x unified",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+    )
+    st.plotly_chart(fig_trend, use_container_width=True, key="chart_diag_trend")
+  else:
+    st.info("Data 7 hari terakhir belum tersedia.")
+
+st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
+
+# --- BARIS 2 GRAFIK: BATTLEGROUND KATEGORI & SURPLUS/DEFISIT (50 / 50) ---
+d2, d3 = st.columns(2)
+
+with d2:
+  with st.container(border=True, key="card_diag_2"):
+    st.markdown(
+        "<div style='font-size: 15px; font-weight: 600;"
+        " color: #0F172A;'>Battleground Kategori (Target 70%)</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "<div style='font-size: 11px; color: #64748B; margin-bottom: 6px;'>Pangsa"
+        " operator per topik terhadap garis batas 70%</div>",
+        unsafe_allow_html=True,
+    )
+    if not df_7d.empty:
+      cat_order = ["Others", "Network", "Sales", "Corporate Image"]
+      fig_battle = go.Figure()
+      for op_name in ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]:
+        pcts = []
+        raw_cnts = []
+        for c_name in cat_order:
+          c_sub = df_7d[df_7d["kategori_std"] == c_name]
+          tot_c = len(c_sub)
+          cnt_op = len(c_sub[c_sub["operator"] == op_name])
+          pct_op = (cnt_op / tot_c * 100.0) if tot_c > 0 else 0.0
+          pcts.append(round(pct_op, 1))
+          raw_cnts.append(cnt_op)
+        fig_battle.add_trace(
+            go.Bar(
+                y=cat_order,
+                x=pcts,
+                name=op_name,
+                orientation="h",
+                marker_color=OPERATOR_COLORS[op_name.lower()],
+                text=[f"{p:.0f}%" if p >= 10 else "" for p in pcts],
+                textposition="inside",
+                insidetextanchor="middle",
+                textfont=dict(
+                    size=10.5,
+                    color=OPERATOR_TEXT_COLORS[op_name.lower()],
+                    weight="bold",
+                ),
+                customdata=raw_cnts,
+                hovertemplate=(
+                    f"<b>{op_name}</b><br>%{{y}}: %{{x:.1f}}% (%{{customdata}}"
+                    " berita)<extra></extra>"
+                ),
+            )
+        )
+      fig_battle.add_vline(
+          x=70, line_width=2, line_dash="dash", line_color="#0F172A"
+      )
+      fig_battle.add_annotation(
+          x=70,
+          y=1.08,
+          yref="paper",
+          text="Target 70%",
+          showarrow=False,
+          font=dict(size=10.5, color="#0F172A", weight="bold"),
+      )
+      fig_battle.update_layout(
+          barmode="stack",
+          height=268,
+          margin=dict(t=28, b=8, l=8, r=8),
+          showlegend=False,
+          xaxis=dict(
+              range=[0, 100],
+              ticksuffix="%",
+              showgrid=True,
+              gridcolor="#F1F5F9",
+              tickfont=dict(size=10),
+          ),
+          yaxis=dict(tickfont=dict(size=11)),
+          paper_bgcolor="rgba(0,0,0,0)",
+          plot_bgcolor="rgba(0,0,0,0)",
+      )
+      st.plotly_chart(
+          fig_battle, use_container_width=True, key="chart_diag_battle"
+      )
+    else:
+      st.info("Data kategori 7 hari belum tersedia.")
+
+with d3:
+  with st.container(border=True, key="card_diag_3"):
+    st.markdown(
+        "<div style='font-size: 15px; font-weight: 600; color: #0F172A;'>Surplus"
+        " / Defisit Kuota 70%</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "<div style='font-size: 11px; color: #64748B; margin-bottom: 4px;'>Posisi"
+        " agregat Area 4 vs. selisih kuota berita per sub-wilayah</div>",
+        unsafe_allow_html=True,
+    )
+    if not df_7d.empty:
+      # 1. GRAFIK ATAS: TOTAL AREA 4 (2 ELEMEN: TELKOMSEL VS KOMPETITOR + GARIS 70%)
+      tot_area = len(df_7d)
+      tsel_area = len(df_7d[df_7d["operator"] == "Telkomsel"])
+      comp_area = tot_area - tsel_area
+      tsel_area_pct = (tsel_area / tot_area * 100.0) if tot_area > 0 else 0.0
+      comp_area_pct = (comp_area / tot_area * 100.0) if tot_area > 0 else 0.0
+      needed_area = math.ceil((0.7 / 0.3) * comp_area)
+      delta_area = tsel_area - needed_area
+      delta_area_lbl = (
+          f"Surplus +{delta_area}" if delta_area >= 0 else f"Defisit {delta_area}"
+      )
+
+      fig_area4 = go.Figure()
+      fig_area4.add_trace(
+          go.Bar(
+              y=["Total Area 4"],
+              x=[round(tsel_area_pct, 1)],
+              name="Telkomsel",
+              orientation="h",
+              marker_color="#dc2626",
+              text=[
+                  f"Telkomsel {tsel_area_pct:.1f}% ({tsel_area})"
+                  if tsel_area_pct >= 25
+                  else f"{tsel_area_pct:.0f}%"
+              ],
+              textposition="inside",
+              insidetextanchor="middle",
+              textfont=dict(size=10.5, color="#FFFFFF", weight="bold"),
+              hovertemplate=(
+                  f"<b>Telkomsel (Area 4)</b><br>{tsel_area} dari {tot_area}"
+                  f" berita ({tsel_area_pct:.1f}%)<br>{delta_area_lbl}"
+                  " berita vs target 70%<extra></extra>"
+              ),
+          )
+      )
+      fig_area4.add_trace(
+          go.Bar(
+              y=["Total Area 4"],
+              x=[round(comp_area_pct, 1)],
+              name="Kompetitor",
+              orientation="h",
+              marker_color="#94A3B8",
+              text=[
+                  f"Kompetitor {comp_area_pct:.1f}% ({comp_area})"
+                  if comp_area_pct >= 25
+                  else f"{comp_area_pct:.0f}%"
+              ],
+              textposition="inside",
+              insidetextanchor="middle",
+              textfont=dict(size=10.5, color="#FFFFFF", weight="bold"),
+              hovertemplate=(
+                  f"<b>Kompetitor (Area 4)</b><br>{comp_area} dari {tot_area}"
+                  f" berita ({comp_area_pct:.1f}%)<extra></extra>"
+              ),
+          )
+      )
+      fig_area4.add_vline(
+          x=70, line_width=2, line_dash="dash", line_color="#0F172A"
+      )
+      fig_area4.add_annotation(
+          x=70,
+          y=1.28,
+          yref="paper",
+          text="Target 70%",
+          showarrow=False,
+          font=dict(size=10, color="#0F172A", weight="bold"),
+      )
+      fig_area4.update_layout(
+          barmode="stack",
+          height=82,
+          margin=dict(t=24, b=4, l=8, r=8),
+          showlegend=False,
+          xaxis=dict(
+              range=[0, 100],
+              ticksuffix="%",
+              showgrid=False,
+              tickfont=dict(size=9.5),
+          ),
+          yaxis=dict(tickfont=dict(size=11, color="#0F172A", weight="bold")),
+          paper_bgcolor="rgba(0,0,0,0)",
+          plot_bgcolor="rgba(0,0,0,0)",
+      )
+      st.plotly_chart(
+          fig_area4, use_container_width=True, key="chart_diag_area4_bar"
+      )
+
+      st.markdown(
+          "<div style='font-size: 10.5px; font-weight: 600; color: #64748B;"
+          " border-top: 1px solid #F1F5F9; padding-top: 6px;"
+          " margin-top: 2px;'>Surplus / Defisit per Sub-Wilayah (jumlah berita"
+          " vs batas 70%)</div>",
+          unsafe_allow_html=True,
+      )
+
+      # 2. GRAFIK BAWAH: SURPLUS / DEFISIT SULAWESI - KALIMANTAN - PUMA
+      scopes = [
+          ("Puma", df_7d[df_7d["wilayah_std"] == "Puma"]),
+          ("Kalimantan", df_7d[df_7d["wilayah_std"] == "Kalimantan"]),
+          ("Sulawesi", df_7d[df_7d["wilayah_std"] == "Sulawesi"]),
+      ]
+      y_scopes = []
+      deltas = []
+      bar_colors = []
+      bar_texts = []
+      hover_infos = []
+
+      for label_sc, df_sc in scopes:
+        tsel_n = len(df_sc[df_sc["operator"] == "Telkomsel"])
+        comp_n = len(df_sc) - tsel_n
+        needed_min = math.ceil((0.7 / 0.3) * comp_n)
+        delta_n = tsel_n - needed_min
+        share_now = (tsel_n / len(df_sc) * 100.0) if len(df_sc) > 0 else 0.0
+
+        y_scopes.append(label_sc)
+        deltas.append(delta_n)
+        bar_colors.append("#16a34a" if delta_n >= 0 else "#dc2626")
+        bar_texts.append(f"+{delta_n}" if delta_n > 0 else f"{delta_n}")
+        hover_infos.append(
+            f"Telkomsel: {tsel_n}/{len(df_sc)} ({share_now:.1f}%)<br>"
+            f"Batas Min 70%: {needed_min} berita"
+        )
+
+      max_abs = max([abs(v) for v in deltas] + [5])
+      fig_quota = go.Figure(
+          data=[
+              go.Bar(
+                  y=y_scopes,
+                  x=deltas,
+                  orientation="h",
+                  marker_color=bar_colors,
+                  text=bar_texts,
+                  textposition="outside",
+                  cliponaxis=False,
+                  textfont=dict(size=11, color="#0F172A", weight="bold"),
+                  customdata=hover_infos,
+                  hovertemplate=(
+                      "<b>%{y}</b><br>Selisih Kuota: %{text}"
+                      " berita<br>%{customdata}<extra></extra>"
+                  ),
+              )
+          ]
+      )
+      fig_quota.add_vline(x=0, line_width=1.5, line_color="#64748B")
+      fig_quota.update_layout(
+          height=162,
+          margin=dict(t=8, b=4, l=8, r=18),
+          xaxis=dict(
+              range=[-max_abs * 1.4, max_abs * 1.4],
+              showgrid=True,
+              gridcolor="#F1F5F9",
+              tickfont=dict(size=9.5),
+              zeroline=False,
+          ),
+          yaxis=dict(tickfont=dict(size=11)),
+          paper_bgcolor="rgba(0,0,0,0)",
+          plot_bgcolor="rgba(0,0,0,0)",
+      )
+      st.plotly_chart(
+          fig_quota, use_container_width=True, key="chart_diag_quota"
+      )
+    else:
+      st.info("Data wilayah 7 hari belum tersedia.")
+
+st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
+
+# --- BARIS 3: 2 KARTU ANALISIS TERSTRUKTUR (50 / 50) ---
+def render_bullets_html(bullets_list):
+  if not bullets_list:
+    return "<p style='font-size: 13px; color: #64748B;'>Belum ada rincian poin.</p>"
+  items_html = []
+  for item in bullets_list:
+    clean_item = re.sub(r"^[\-\*\•\d\.]+\s*", "", item).strip()
+    safe_item = html.escape(clean_item)
+    safe_item = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_item)
+    items_html.append(f"<li>{safe_item}</li>")
+  return f"<ul class='an-bullet-list'>{''.join(items_html)}</ul>"
+
+
+a1, a2 = st.columns(2)
+
+with a1:
+  with st.container(border=True, key="card_analisis_p1"):
+    st.markdown(
+        "<div style='font-size: 15px; font-weight: 700; color: #0F172A;"
+        " margin-bottom: 10px;'>1. Peta Dominasi Topik &amp; Pola Sebaran</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f"<div class='an-headline-box'>{html.escape(weekly_analysis['p1_headline'])}</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        render_bullets_html(weekly_analysis["p1_bullets"]),
+        unsafe_allow_html=True,
+    )
+
+with a2:
+  with st.container(border=True, key="card_analisis_p2"):
+    st.markdown(
+        "<div style='font-size: 15px; font-weight: 700; color: #0F172A;"
+        " margin-bottom: 10px;'>2. Taktik Disrupsi Menuju ≥70% SOV</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f"<div class='an-headline-box strategy'>{html.escape(weekly_analysis['p2_headline'])}</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        render_bullets_html(weekly_analysis["p2_bullets"]),
+        unsafe_allow_html=True,
+    )
