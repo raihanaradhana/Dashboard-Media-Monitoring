@@ -868,66 +868,88 @@ with c3:
     )
     st.markdown(
         "<div style='font-size: 11px; color: #64748B; margin-bottom:"
-        " 12px;'>Proporsi positif dan negatif per operator</div>",
+        " 10px;'>Proporsi positif, netral, dan negatif per operator</div>",
         unsafe_allow_html=True,
     )
 
     st.markdown(
         """
-            <div style='display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 8px;'>
-                <div><span style='color: #16a34a;'>●</span> Positif &nbsp;&nbsp; <span style='color: #d97706;'>●</span> Negatif</div>
-                <div style='color: #64748B;'>Negatif</div>
+            <div style='display: flex; justify-content: space-between; align-items: center; font-size: 11px; margin-bottom: 10px;'>
+                <div>
+                    <span style='color: #16a34a;'>●</span> Positif &nbsp;&nbsp;
+                    <span style='color: #94A3B8;'>●</span> Netral &nbsp;&nbsp;
+                    <span style='color: #dc2626;'>●</span> Negatif
+                </div>
+                <div style='color: #64748B;'>Pos / Net / Neg</div>
             </div>
         """,
         unsafe_allow_html=True,
     )
 
-    sentiments = [
-        {"op": "Telkomsel", "pos": 99.3, "neg": "0,7%"},
-        {"op": "XLSmart", "pos": 100.0, "neg": "0%"},
-        {"op": "Indosat", "pos": 99.53, "neg": "0,47%"},
-        {"op": "Lainnya", "pos": 100.0, "neg": "0%"},
-    ]
+    def fmt_pct_id(val):
+      if val <= 0:
+        return "0%"
+      if round(val, 1).is_integer():
+        return f"{int(round(val))}%"
+      return f"{val:.1f}%".replace(".", ",")
 
-    for s in sentiments:
+    sent_col = (
+        "sentiment"
+        if "sentiment" in df_filtered.columns
+        else ("sentimen" if "sentimen" in df_filtered.columns else None)
+    )
+
+    for op_name in ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]:
+      df_op = df_filtered[
+          df_filtered["operator"].str.lower() == op_name.lower()
+      ]
+      if sent_col and not df_op.empty:
+        s_vals = df_op[sent_col].astype(str).str.strip().str.lower()
+        n_pos = int(s_vals.str.contains("pos", na=False).sum())
+        n_neu = int(s_vals.str.contains("net|neu", na=False).sum())
+        n_neg = int(s_vals.str.contains("neg", na=False).sum())
+        tot_s = n_pos + n_neu + n_neg
+      else:
+        tot_s = 0
+
+      if tot_s > 0:
+        pos_pct = (n_pos / tot_s) * 100.0
+        neu_pct = (n_neu / tot_s) * 100.0
+        neg_pct = (n_neg / tot_s) * 100.0
+      else:
+        pos_pct, neu_pct, neg_pct = 0.0, 0.0, 0.0
+
+      pos_str = fmt_pct_id(pos_pct)
+      neu_str = fmt_pct_id(neu_pct)
+      neg_str = fmt_pct_id(neg_pct)
+
       st.markdown(
           f"""
-                <div style='font-size: 12px; margin-bottom: 2px; display: flex; justify-content: space-between;'>
-                    <b>{s['op']}</b>
-                    <span style='color: #16a34a; font-weight: 600;'>{s['pos']}%</span>
+                <div style='font-size: 12px; margin-bottom: 3px; display: flex; justify-content: space-between; align-items: center;'>
+                    <b>{op_name}</b>
+                    <span style='font-size: 11px; font-weight: 600;'>
+                        <span style='color: #16a34a;'>{pos_str}</span>
+                        <span style='color: #CBD5E1;'> · </span>
+                        <span style='color: #64748B;'>{neu_str}</span>
+                        <span style='color: #CBD5E1;'> · </span>
+                        <span style='color: #dc2626;'>{neg_str}</span>
+                    </span>
                 </div>
-                <div style='display: flex; align-items: center; gap: 10px; margin-bottom: 10px;'>
-                    <div style='background: #E2E8F0; border-radius: 4px; height: 8px; flex-grow: 1;'>
-                        <div style='background: #16a34a; width: {s['pos']}%; height: 8px; border-radius: 4px;'></div>
-                    </div>
-                    <span style='font-size: 11px; color: #64748B; width: 35px; text-align: right;'>{s['neg']}</span>
+                <div style='background: #F1F5F9; border-radius: 4px; height: 8px; width: 100%; display: flex; overflow: hidden; margin-bottom: 11px;'>
+                    <div style='background: #16a34a; width: {pos_pct:.2f}%; height: 8px;' title='Positif: {pos_str}'></div>
+                    <div style='background: #94A3B8; width: {neu_pct:.2f}%; height: 8px;' title='Netral: {neu_str}'></div>
+                    <div style='background: #dc2626; width: {neg_pct:.2f}%; height: 8px;' title='Negatif: {neg_str}'></div>
                 </div>
             """,
           unsafe_allow_html=True,
       )
+
     st.markdown(
         "<div style='font-size: 10px; color: #64748B; text-align: right;"
-        " margin-top: -5px;'>Porsi negatif ditulis terpisah agar tetap"
-        " terbaca.</div>",
+        " margin-top: -4px;'>Rincian persentase diurutkan: Positif · Netral ·"
+        " Negatif.</div>",
         unsafe_allow_html=True,
     )
-
-st.markdown("<div style='margin-top: 25px;'></div>", unsafe_allow_html=True)
-
-# --- SHARE OF VOICE PER WILAYAH ---
-col_sov_w1, col_sov_w2 = st.columns([3, 1])
-with col_sov_w1:
-  st.markdown(
-      "<h3 style='font-size: 20px; font-weight: 700; color: #0F172A;"
-      " margin-bottom: 15px;'>Share of voice per wilayah</h3>",
-      unsafe_allow_html=True,
-  )
-with col_sov_w2:
-  st.markdown(
-      "<p style='text-align: right; font-size: 11px; color: #64748B;'>Persentase"
-      " dibulatkan sesuai snapshot · — tidak berlabel pada referensi</p>",
-      unsafe_allow_html=True,
-  )
 
 w1, w2, w3 = st.columns(3)
 
