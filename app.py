@@ -7,7 +7,10 @@ from urllib.parse import urlparse
 import uuid
 import pandas as pd
 import plotly.graph_objects as go
+import requests
+from requests.adapters import HTTPAdapter
 import streamlit as st
+from urllib3.util.retry import Retry
 
 # ==============================================================================
 # KONFIGURASI HALAMAN (WIDE LAYOUT)
@@ -20,23 +23,25 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# KONSTANTA WARNA & FORMATTER INDONESIA
+# KONSTANTA WARNA, KATEGORI & FORMATTER INDONESIA
 # ==============================================================================
 OPERATOR_ORDER = ["Telkomsel", "XLSmart", "Indosat", "Lainnya"]
+REGION_CAT_ORDER = ["Corporate Image", "Network", "Sales", "Others"]
+REGION_TABLE_COLS = [1.10, 0.58, 2.98, 1.05, 0.78, 0.68, 0.70]
 
 OPERATOR_COLORS = {
     "telkomsel": "#DC2626",  # Merah Telkomsel
     "xlsmart": "#1E3A8A",    # Biru Tua XLSmart
     "xl": "#1E3A8A",
-    "indosat": "#EA580C",    # Oranye Indosat
+    "indosat": "#EAB308",    # Kuning Indosat
     "lainnya": "#94A3B8",    # Abu-abu Slate
 }
 
-# (Background pudar, Teks kontras) untuk tabel & highlight wilayah
+# (Background pudar, Teks kontras) untuk tabel & highlight
 OPERATOR_PILL_STYLES = {
     "Telkomsel": ("#FFE4E6", "#BE123C"),  # Merah pudar
     "XLSmart": ("#DBEAFE", "#1E3A8A"),    # Biru tua pudar
-    "Indosat": ("#FFEDD5", "#C2410C"),    # Oranye pudar
+    "Indosat": ("#FEF9C3", "#854D0E"),    # Kuning pudar
     "Lainnya": ("#F1F5F9", "#475569"),    # Abu-abu pudar
 }
 
@@ -44,7 +49,7 @@ OPERATOR_PILL_STYLES = {
 OPERATOR_HIGHLIGHT_STYLES = {
     "Telkomsel": ("#FFF1F2", "#FFE4E6", "#9F1239", "#BE123C"),
     "XLSmart": ("#EFF6FF", "#DBEAFE", "#1E40AF", "#1E3A8A"),
-    "Indosat": ("#FFF7ED", "#FFEDD5", "#9A3412", "#C2410C"),
+    "Indosat": ("#FEFCE8", "#FEF08A", "#A16207", "#854D0E"),
     "Lainnya": ("#F8FAFC", "#E2E8F0", "#475569", "#334155"),
 }
 
@@ -52,6 +57,101 @@ BULAN_ID = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
     "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ]
+
+_CSV_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/csv,text/plain;q=0.9,*/*;q=0.8",
+    "Accept-Encoding": "gzip, deflate",
+}
+
+
+def _safe_cell_str(val, default=""):
+  if pd.isna(val):
+    return default
+  s = str(val).strip()
+  return s if s else default
+
+
+def _build_csv_session(max_retries=2):
+  retry = Retry(
+      total=max_retries,
+      connect=max_retries,
+      read=max_retries,
+      status=max_retries,
+      backoff_factor=0.6,
+      status_forcelist=(429, 500, 502, 503, 504),
+      allowed_methods=("GET",),
+      raise_on_status=False,
+  )
+  adapter = HTTPAdapter(max_retries=retry)
+  session = requests.Session()
+  session.mount("https://", adapter)
+  session.mount("http://", adapter)
+  return session
+
+
+def _read_csv_with_timeout(url, timeout=(5, 20), max_retries=2):
+  clean_url = str(url or "").strip()
+  if not clean_url:
+    raise ValueError("URL CSV kosong.")
+
+  with _build_csv_session(max_retries=max_retries) as session:
+    resp = session.get(
+        clean_url,
+        headers=_CSV_HEADERS,
+        timeout=timeout,
+        allow_redirects=True,
+    )
+
+  if resp.status_code != 200:
+    raise RuntimeError(
+        f"HTTP {resp.status_code} saat memuat CSV\n"
+        f"URL awal: {clean_url}\n"
+        f"URL akhir: {resp.url}\n"
+        f"Cuplikan respons: {resp.text[:250]}"
+    )
+
+  raw = resp.content
+  if not raw or not raw.strip():
+    raise ValueError("Respons CSV dari Google Sheets kosong.")
+
+  head = raw.lstrip(b"\xef\xbb\xbf \r\n\t")[:64].lower()
+  if head.startswith((b"<!doctype", b"<html")):
+    raise ValueError(
+        "Respons dari Google Sheets berupa halaman HTML, bukan CSV. "
+        "Periksa status Publish to web atau parameter gid."
+    )
+
+  try:
+    return pd.read_csv(io.BytesIO(raw), low_memory=False)
+  except UnicodeDecodeError:
+    return pd.read_csv(io.BytesIO(raw), encoding="latin-1", low_memory=False)
+
+
+def _empty_news_df():
+  return pd.DataFrame({
+      "judul berita": pd.Series(dtype="object"),
+      "operator": pd.Series(dtype="object"),
+      "link berita": pd.Series(dtype="object"),
+      "tanggal": pd.Series(dtype="datetime64[ns]"),
+      "wilayah": pd.Series(dtype="object"),
+      "kategori berita": pd.Series(dtype="object"),
+      "sentiment": pd.Series(dtype="object"),
+  })
+
+
+def get_donut_line_color(op_name, fallback_hex):
+  """Menaikkan sedikit kecerahan garis tipis agar kontras di latar hijau gelap."""
+  dark_bg_line_map = {
+      "Telkomsel": "#EF4444",
+      "XLSmart": "#3B82F6",
+      "Indosat": "#EAB308",
+      "Lainnya": "#94A3B8",
+  }
+  return dark_bg_line_map.get(op_name, fallback_hex)
 
 
 def fmt_int(val):
@@ -145,13 +245,23 @@ def render_bullets_html(bullets_list):
     )
   items_html = []
   for item in bullets_list:
-    clean_item = re.sub(r"^[\-\*\•\d\.]+\s*", "", item).strip()
+    # Hapus hanya penanda list tunggal (*, -, •, 1.) tanpa memotong tanda bold (**)
+    clean_item = re.sub(r"^(?:[\-\•]|\*(?!\*)|\d+\.)+\s*", "", str(item).strip()).strip()
     safe_item = escape_html(clean_item)
-    safe_item = re.sub(
-        r"\*\*(.+?)\*\*",
-        r'<b style="color:#111827;font-weight:600;">\1</b>',
-        safe_item,
-    )
+    has_bold = False
+    if "**" in safe_item:
+      new_item = re.sub(
+          r"\*\*(.+?)\*\*",
+          r'<b style="color:#111827;font-weight:600;">\1</b>',
+          safe_item,
+      )
+      has_bold = new_item != safe_item
+      safe_item = new_item.replace("**", "")
+    if not has_bold and ":" in safe_item and safe_item.index(":") <= 55:
+      label_part, body_part = safe_item.split(":", 1)
+      safe_item = (
+          f'<b style="color:#111827;font-weight:600;">{label_part}:</b>{body_part}'
+      )
     items_html.append(f"<li>{safe_item}</li>")
   return f'<ul class="an-bullet-list">{"".join(items_html)}</ul>'
 
@@ -181,9 +291,9 @@ def convert_df_to_excel(df):
 
 
 def build_rounded_segment_path(x0, x1, y0, y1, round_left=False, round_right=False):
-  """Membangun path SVG kapsul untuk segmen bar bertumpuk agar ujung luar membulat."""
-  rx = min(1.5, max(0.0, (x1 - x0) / 2.0))
-  ry = (y1 - y0) / 2.0
+  """Membangun path SVG pill/rounded untuk segmen bar bertumpuk agar ujung luar membulat."""
+  rx = min(2.2, max(0.0, (x1 - x0) / 2.0))
+  ry = min(0.28, (y1 - y0) / 2.0)
 
   start = f"M {x0 + rx:.3f},{y1:.3f}" if round_left else f"M {x0:.3f},{y1:.3f}"
   top_right = (
@@ -432,7 +542,7 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"] {
 }
 
 /* ==========================================================================
-   WILAYAH SEGMENTED CONTROL: 1 BARIS (Area 4 | Sulawesi | Kalimantan | Puma)
+   REGION SEGMENTED CONTROL: 1 BARIS (Area 4 | Sulawesi | Kalimantan | Puma)
    ========================================================================== */
 div.st-key-wilayah_wrap div[data-testid="stRadio"] > div[role="radiogroup"] {
     display: inline-flex !important;
@@ -568,13 +678,13 @@ div.st-key-chk_wrap_xl label[data-baseweb="checkbox"]:has(input:checked) > div:f
 
 div.st-key-chk_wrap_isat label[data-baseweb="checkbox"] > span:first-of-type,
 div.st-key-chk_wrap_isat label[data-baseweb="checkbox"] > div:first-child {
-    border-color: #EA580C !important;
+    border-color: #EAB308 !important;
     border-radius: 4px !important;
 }
 div.st-key-chk_wrap_isat label[data-baseweb="checkbox"]:has(input:checked) > span:first-of-type,
 div.st-key-chk_wrap_isat label[data-baseweb="checkbox"]:has(input:checked) > div:first-child {
-    background-color: #EA580C !important;
-    border-color: #EA580C !important;
+    background-color: #EAB308 !important;
+    border-color: #EAB308 !important;
 }
 
 div.st-key-chk_wrap_other label[data-baseweb="checkbox"] > span:first-of-type,
@@ -624,13 +734,12 @@ div.st-key-btn_reset button p::first-letter {
 .st-key-card_tabel,
 .st-key-card_diag_1,
 .st-key-card_diag_2,
-.st-key-card_diag_3,
 .st-key-card_analisis_p1,
 .st-key-card_analisis_p2 {
     background-color: #FFFFFF !important;
     border: 1px solid #E5E7EB !important;
     border-radius: 14px !important;
-    padding: 20px 24px !important;
+    padding: 22px 24px !important;
     box-shadow: 0 1px 2px rgba(17, 24, 39, 0.02) !important;
     overflow: visible !important;
 }
@@ -640,7 +749,7 @@ div.st-key-btn_reset button p::first-letter {
     background: linear-gradient(155deg, #163024 0%, #1D3E2E 100%) !important;
     border: 1px solid #132A1F !important;
     border-radius: 14px !important;
-    padding: 20px 24px !important;
+    padding: 22px 24px 16px 24px !important;
     box-shadow: 0 4px 12px rgba(22, 48, 36, 0.12) !important;
 }
 
@@ -649,14 +758,12 @@ div.st-key-btn_reset button p::first-letter {
    ========================================================================== */
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_ringkasan),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_kategori),
-div[data-testid="stHorizontalBlock"]:has(.st-key-card_diag_2),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) {
     align-items: stretch !important;
 }
 
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_ringkasan) > div,
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_kategori) > div,
-div[data-testid="stHorizontalBlock"]:has(.st-key-card_diag_2) > div,
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div {
     display: flex !important;
     flex-direction: column !important;
@@ -664,14 +771,11 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div {
 
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_ringkasan) > div > div,
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_kategori) > div > div,
-div[data-testid="stHorizontalBlock"]:has(.st-key-card_diag_2) > div > div,
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div > div,
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_ringkasan) > div > div > div:has(> .st-key-card_ringkasan),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_ringkasan) > div > div > div:has(> .st-key-card_sov_dark),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_kategori) > div > div > div:has(> .st-key-card_kategori),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_kategori) > div > div > div:has(> .st-key-card_sentimen),
-div[data-testid="stHorizontalBlock"]:has(.st-key-card_diag_2) > div > div > div:has(> .st-key-card_diag_2),
-div[data-testid="stHorizontalBlock"]:has(.st-key-card_diag_2) > div > div > div:has(> .st-key-card_diag_3),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div > div > div:has(> .st-key-card_analisis_p1),
 div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div > div > div:has(> .st-key-card_analisis_p2) {
     flex: 1 1 auto !important;
@@ -684,8 +788,6 @@ div[data-testid="stHorizontalBlock"]:has(.st-key-card_analisis_p1) > div > div >
 .st-key-card_sov_dark,
 .st-key-card_kategori,
 .st-key-card_sentimen,
-.st-key-card_diag_2,
-.st-key-card_diag_3,
 .st-key-card_analisis_p1,
 .st-key-card_analisis_p2 {
     flex: 1 1 auto !important;
@@ -744,20 +846,21 @@ div[data-testid="stDownloadButton"] button p {
     margin-top: 2px;
 }
 
-/* Baris Wilayah di dalam Card Share of Voice per Wilayah */
+/* Baris Region di dalam Card Share of Voice per Region */
 .wil-header-row {
     padding: 2px 8px 10px 8px;
     border-bottom: 1px solid #F1F3F2;
-    font-size: 11px;
+    font-size: 14.5px;
     font-weight: 600;
     color: #6B7280;
+    white-space: nowrap;
 }
 .wil-divider {
     border-top: 1px solid #F3F4F6;
     margin: 2px 0;
 }
 
-/* Izinkan tooltip Plotly pada bar wilayah tampil di atas bar tanpa terpotong */
+/* Izinkan tooltip Plotly pada bar region tampil di atas bar tanpa terpotong */
 .st-key-card_wilayah_all [data-testid="stPlotlyChart"],
 .st-key-card_wilayah_all .js-plotly-plot,
 .st-key-card_wilayah_all .plot-container,
@@ -893,133 +996,108 @@ div[data-testid="stDownloadButton"] button p {
 )
 
 # ==============================================================================
-# LOAD DATA DARI GOOGLE SHEETS CSV
+# LOAD DATA DARI GOOGLE SHEETS CSV (REQUESTS SESSION + RETRY + VALIDASI)
 # ==============================================================================
 SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5Y_Pk8R8CQApJ4Qx1XD5Dx7tbS5OC185PQQhji7fY6hp5PTPsV-2wMbnMqZBr5fREJFnjknLHrkGe/pub?gid=1142274170&single=true&output=csv"
 ANALYSIS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR5Y_Pk8R8CQApJ4Qx1XD5Dx7tbS5OC185PQQhji7fY6hp5PTPsV-2wMbnMqZBr5fREJFnjknLHrkGe/pub?gid=1049030224&single=true&output=csv"
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=10, show_spinner=False)
+def _load_data_cached(url):
+  df = _read_csv_with_timeout(url, timeout=(5, 20), max_retries=2)
+  df.columns = [str(c).strip().lower() for c in df.columns]
+
+  col_map = {}
+  for c in df.columns:
+    if "judul" in c and "judul berita" not in df.columns:
+      col_map[c] = "judul berita"
+    elif "link" in c and "link berita" not in df.columns:
+      col_map[c] = "link berita"
+    elif "kategori" in c and "kategori berita" not in df.columns:
+      col_map[c] = "kategori berita"
+    elif "sentimen" in c and "sentiment" not in df.columns:
+      col_map[c] = "sentiment"
+  if col_map:
+    df = df.rename(columns=col_map)
+
+  if "tanggal" in df.columns:
+    df["tanggal"] = pd.to_datetime(df["tanggal"], errors="coerce")
+  else:
+    df["tanggal"] = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns]")
+
+  if "operator" in df.columns:
+    df["operator"] = df["operator"].apply(normalize_operator)
+  else:
+    df["operator"] = "Lainnya"
+
+  if "wilayah" in df.columns:
+    df["wilayah"] = df["wilayah"].apply(normalize_wilayah)
+  else:
+    df["wilayah"] = "-"
+
+  if "kategori berita" not in df.columns:
+    df["kategori berita"] = "Corporate Image"
+  else:
+    df["kategori berita"] = df["kategori berita"].apply(normalize_kategori)
+
+  if "sentiment" not in df.columns:
+    df["sentiment"] = "Positif"
+  else:
+    df["sentiment"] = df["sentiment"].fillna("Positif").astype(str).str.strip().str.capitalize()
+
+  return df
+
+
 def load_data(url):
   try:
-    df = pd.read_csv(url)
-    df.columns = [str(c).strip().lower() for c in df.columns]
-
-    col_map = {}
-    for c in df.columns:
-      if "judul" in c and "judul berita" not in df.columns:
-        col_map[c] = "judul berita"
-      elif "link" in c and "link berita" not in df.columns:
-        col_map[c] = "link berita"
-      elif "kategori" in c and "kategori berita" not in df.columns:
-        col_map[c] = "kategori berita"
-      elif "sentimen" in c and "sentiment" not in df.columns:
-        col_map[c] = "sentiment"
-    if col_map:
-      df = df.rename(columns=col_map)
-
-    if "tanggal" in df.columns:
-      df["tanggal"] = pd.to_datetime(df["tanggal"], errors="coerce")
-    if "operator" in df.columns:
-      df["operator"] = df["operator"].apply(normalize_operator)
-    if "wilayah" in df.columns:
-      df["wilayah"] = df["wilayah"].apply(normalize_wilayah)
-    if "kategori berita" not in df.columns:
-      df["kategori berita"] = "Corporate Image"
-    else:
-      df["kategori berita"] = df["kategori berita"].apply(normalize_kategori)
-    if "sentiment" not in df.columns:
-      df["sentiment"] = "Positif"
-    else:
-      df["sentiment"] = df["sentiment"].fillna("Positif").astype(str).str.strip().str.capitalize()
-
-    return df
-  except Exception:
-    data_dummy = {
-        "no": [1, 2, 3, 4, 5, 6, 7, 8],
-        "judul berita": [
-            "SMAN 2 Raha Jawara Final Regional AXIS Nation Cup 2026 Sulawesi",
-            "RUPSLB Indosat: Masa Jabatan Vikram Sinha Diperpanjang, Siap Perkuat Strategi AI",
-            "Telkomsel Siaga Perkuat Kualitas Jaringan di Sulawesi & Maluku",
-            "Indosat 5G di Samarinda Perluas Jangkauan Konektivitas Digital",
-            "XLSmart Perluas Pengalaman Digital Pelanggan di Kalimantan",
-            "Telkomsel Hadirkan Layanan Broadband Unggulan di Jayapura",
-            "Indosat Ekspansi Infrastruktur Jaringan Kalimantan Timur",
-            "XLSmart Jaringan Baru Wilayah Papua & Maluku",
-        ],
-        "operator": [
-            "XLSmart", "Indosat", "Telkomsel", "Indosat",
-            "XLSmart", "Telkomsel", "Indosat", "XLSmart",
-        ],
-        "link berita": [
-            "https://radarkendari.id/berita-1",
-            "https://warta.id/berita-2",
-            "https://lintassulawesiindonesia.com/berita-3",
-            "https://kaltimpost.id/berita-4",
-            "https://gosulsel.com/berita-5",
-            "https://ceposonline.com/berita-6",
-            "https://beritamanado.com/berita-7",
-            "https://ambonekspres.com/berita-8",
-        ],
-        "tanggal": [
-            "2026-11-02", "2026-11-05", "2026-11-10", "2026-11-15",
-            "2026-11-20", "2026-11-22", "2026-11-25", "2026-11-28",
-        ],
-        "wilayah": [
-            "Sulawesi", "Sulawesi", "Sulawesi", "Kalimantan",
-            "Kalimantan", "Puma", "Kalimantan", "Puma",
-        ],
-        "kategori berita": [
-            "Corporate Image", "Corporate Image", "Network", "Network",
-            "Corporate Image", "Network", "Sales", "Corporate Image",
-        ],
-        "sentiment": [
-            "Positif", "Positif", "Positif", "Netral",
-            "Positif", "Positif", "Positif", "Negatif",
-        ],
-    }
-    df_dummy = pd.DataFrame(data_dummy)
-    df_dummy["tanggal"] = pd.to_datetime(df_dummy["tanggal"])
-    return df_dummy
+    return _load_data_cached(url)
+  except Exception as e:
+    st.error(f"Gagal memuat data spreadsheet ({type(e).__name__}): {e}")
+    return _empty_news_df()
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, max_entries=10, show_spinner=False)
+def _load_weekly_analysis_cached(url):
+  df_an = _read_csv_with_timeout(url, timeout=(5, 20), max_retries=2)
+  df_an.columns = [str(c).strip().lower() for c in df_an.columns]
+  if not df_an.empty:
+    row = df_an.iloc[0]
+    p1_head = _safe_cell_str(row.get("poin1_headline"))
+    p1_bul = _safe_cell_str(row.get("poin1_bullets"))
+    p2_head = _safe_cell_str(row.get("poin2_headline"))
+    p2_bul = _safe_cell_str(row.get("poin2_bullets"))
+    if p1_head or p1_bul or p2_head or p2_bul:
+      return {
+          "periode": _safe_cell_str(row.get("periode"), default="-"),
+          "updated_at": _safe_cell_str(row.get("updated_at"), default="-"),
+          "p1_headline": p1_head,
+          "p1_bullets": [b.strip() for b in p1_bul.split("\n") if b.strip()],
+          "p2_headline": p2_head,
+          "p2_bullets": [b.strip() for b in p2_bul.split("\n") if b.strip()],
+      }
+  return None
+
+
 def load_weekly_analysis(url):
   try:
-    df_an = pd.read_csv(url)
-    df_an.columns = [str(c).strip().lower() for c in df_an.columns]
-    if not df_an.empty:
-      row = df_an.iloc[0]
-      p1_head = str(row.get("poin1_headline", "")).strip()
-      p1_bul = str(row.get("poin1_bullets", "")).strip()
-      p2_head = str(row.get("poin2_headline", "")).strip()
-      p2_bul = str(row.get("poin2_bullets", "")).strip()
-      if p1_head or p1_bul or p2_head or p2_bul:
-        return {
-            "periode": str(row.get("periode", "-")).strip(),
-            "updated_at": str(row.get("updated_at", "-")).strip(),
-            "p1_headline": p1_head,
-            "p1_bullets": [b.strip() for b in p1_bul.split("\n") if b.strip()],
-            "p2_headline": p2_head,
-            "p2_bullets": [b.strip() for b in p2_bul.split("\n") if b.strip()],
-        }
-  except Exception:
-    pass
+    res = _load_weekly_analysis_cached(url)
+    if res is not None:
+      return res
+  except Exception as e:
+    st.toast(f"Gagal memuat Analisis_Mingguan: {e}", icon="⚠️")
   return {
       "periode": "7 Hari Terakhir",
       "updated_at": "-",
       "p1_headline": (
-          "Ringkasan peta dominasi topik minggu ini belum tersedia di tab"
-          " Analisis_Mingguan."
+          "Kategori utama dan fokus judul tiap operator (7 hari terakhir)."
       ),
       "p1_bullets": [
           "**Status Sinkronisasi:** Jalankan fungsi"
           " generateAnalisisMingguanPamasuka di Google Apps Script untuk"
-          " mengisi kolom A2:F2."
+          " mengisi tab Analisis_Mingguan."
       ],
       "p2_headline": (
-          "Rekomendasi taktis menuju ≥70% Share of Voice akan muncul otomatis"
-          " setelah skrip dijalankan."
+          "Prioritas penguatan kategori dari data berita murni kompetitor."
       ),
       "p2_bullets": [
           "**Langkah Berikutnya:** Pastikan tab Analisis_Mingguan sudah"
@@ -1058,12 +1136,12 @@ with fixed_navbar_container(y=0):
 
   with f_col1:
     st.markdown(
-        '<div style="font-size:11px;font-weight:500;color:#6B7280;margin-bottom:4px;">Wilayah</div>',
+        '<div style="font-size:11px;font-weight:500;color:#6B7280;margin-bottom:4px;">Region</div>',
         unsafe_allow_html=True,
     )
     with st.container(key="wilayah_wrap"):
       pilihan_wilayah = st.radio(
-          "Wilayah",
+          "Region",
           ["Area 4", "Sulawesi", "Kalimantan", "Puma"],
           key="filter_wilayah",
           horizontal=True,
@@ -1140,20 +1218,31 @@ st.markdown('<div class="navbar-spacer"></div>', unsafe_allow_html=True)
 # ==============================================================================
 # PROSES FILTERING DATA
 # ==============================================================================
-# 0. Data yang HANYA difilter berdasarkan tanggal (untuk Donut Chart Area 4)
+# 0. Data yang HANYA difilter berdasarkan tanggal (Donut Area 4 & grafik diagnostik)
 df_date_only = df.copy()
-if (
-    isinstance(periode, (list, tuple))
-    and len(periode) == 2
-    and "tanggal" in df_date_only.columns
-):
-  start_date, end_date = pd.to_datetime(periode[0]), pd.to_datetime(periode[1])
-  df_date_only = df_date_only[
-      (df_date_only["tanggal"] >= start_date)
-      & (df_date_only["tanggal"] <= end_date)
-  ]
+selected_start, selected_end = None, None
+if isinstance(periode, (list, tuple)) and len(periode) == 2:
+  d0 = pd.to_datetime(periode[0]).normalize()
+  d1 = pd.to_datetime(periode[1]).normalize()
+  selected_start, selected_end = (d0, d1) if d0 <= d1 else (d1, d0)
+elif isinstance(periode, (list, tuple)) and len(periode) == 1:
+  selected_start = selected_end = pd.to_datetime(periode[0]).normalize()
+elif periode:
+  selected_start = selected_end = pd.to_datetime(periode).normalize()
 
-# 1. Data terfilter penuh (mengikuti Wilayah + Periode + Operator)
+if "tanggal" in df_date_only.columns and not df_date_only.empty and selected_start is not None:
+  tgl_day = df_date_only["tanggal"].dt.normalize()
+  df_date_only = df_date_only[(tgl_day >= selected_start) & (tgl_day <= selected_end)]
+
+# Label periode aktif
+if selected_start is not None and selected_end is not None:
+  p_start = fmt_indo_date(selected_start)
+  p_end = fmt_indo_date(selected_end)
+  periode_ringkasan_text = p_start if p_start == p_end else f"{p_start} – {p_end}"
+else:
+  periode_ringkasan_text = "Semua periode"
+
+# 1. Data terfilter penuh (mengikuti Region + Periode + Operator)
 df_filtered = df_date_only.copy()
 if pilihan_wilayah != "Area 4" and "wilayah" in df_filtered.columns:
   df_filtered = df_filtered[
@@ -1161,7 +1250,7 @@ if pilihan_wilayah != "Area 4" and "wilayah" in df_filtered.columns:
   ]
 df_filtered = df_filtered[df_filtered["operator"].isin(operators)]
 
-# 2. Data untuk Share of Voice per Wilayah:
+# 2. Data batang komposisi Share of Voice per Region
 if st.session_state.slice_active:
   df_wilayah_comp = df_date_only.copy()
 else:
@@ -1174,8 +1263,8 @@ st.markdown(
     '<div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:20px;">'
     '<div>'
     '<div style="font-size:10.5px;font-weight:700;letter-spacing:0.9px;color:#2E5A44;text-transform:uppercase;margin-bottom:4px;">DASBOR PEMANTAUAN MEDIA</div>'
-    '<div style="font-size:29px;font-weight:800;color:#111827;letter-spacing:-0.6px;line-height:1.15;margin-bottom:5px;">DASHBOARD MONITA AREA 4 </div>'
-    '<div style="font-size:13px;color:#6B7280;">Pantau eksposur operator, bandingkan wilayah, dan telusuri sumber berita.</div>'
+    '<div style="font-size:29px;font-weight:800;color:#111827;letter-spacing:-0.6px;line-height:1.15;margin-bottom:5px;">DASHBOARD MONITA AREA 4</div>'
+    '<div style="font-size:13px;color:#6B7280;">Pantau eksposur operator, bandingkan region, dan telusuri sumber berita.</div>'
     '</div>'
     '<div style="background:#FFFFFF;border:1px solid #E5E7EB;border-radius:999px;padding:6px 14px;font-size:12px;font-weight:500;color:#374151;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 2px rgba(17,24,39,0.02);">'
     '<span style="color:#2E5A44;font-size:13px;">◎</span>'
@@ -1186,9 +1275,9 @@ st.markdown(
 )
 
 # ==============================================================================
-# 3. BARIS UTAMA: RINGKASAN PEMBERITAAN (60%) + SHARE OF VOICE DARK CARD (40%)
+# 3. BARIS UTAMA: RINGKASAN PEMBERITAAN (55%) + SHARE OF VOICE DARK CARD (45%)
 # ==============================================================================
-col_ringkasan, col_sov_dark = st.columns([1.5, 1.0])
+col_ringkasan, col_sov_dark = st.columns([55, 45])
 
 total_berita = len(df_filtered)
 op_counts_filtered = {
@@ -1209,7 +1298,7 @@ else:
 with col_ringkasan:
   with st.container(border=True, key="card_ringkasan"):
     mini_cols_html = [
-        '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding-top:16px;border-top:1px solid #F1F3F2;">'
+        '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding-top:22px;padding-bottom:6px;border-top:1px solid #F1F3F2;">'
     ]
     for op in OPERATOR_ORDER:
       cnt = op_counts_filtered[op]
@@ -1217,31 +1306,32 @@ with col_ringkasan:
       pct_s = fmt_pct(cnt, total_berita)
       mini_cols_html.append(
           f'<div>'
-          f'<div style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#6B7280;margin-bottom:5px;">'
-          f'<span style="width:6px;height:6px;border-radius:50%;background:{dot};display:inline-block;"></span>'
+          f'<div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#6B7280;margin-bottom:7px;">'
+          f'<span style="width:7px;height:7px;border-radius:50%;background:{dot};display:inline-block;"></span>'
           f'<span>{op}</span>'
           f'</div>'
           f'<div>'
-          f'<span style="font-size:21px;font-weight:700;color:#111827;">{fmt_int(cnt)}</span>'
-          f'<span style="font-size:11px;color:#9CA3AF;margin-left:5px;">{pct_s}</span>'
+          f'<span style="font-size:24px;font-weight:700;color:#111827;">{fmt_int(cnt)}</span>'
+          f'<span style="font-size:11.5px;color:#9CA3AF;margin-left:6px;">{pct_s}</span>'
           f'</div>'
           f'</div>'
       )
     mini_cols_html.append("</div>")
 
     st.markdown(
-        f'<div style="flex:1;height:100%;display:flex;flex-direction:column;justify-content:space-between;">'
-        f'<div style="display:flex;justify-content:space-between;align-items:center;">'
-        f'<div style="font-size:16px;font-weight:700;color:#111827;">Ringkasan pemberitaan</div>'
-        f'</div>'
-        f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 0;">'
+        f'<div style="flex:1;height:100%;display:flex;flex-direction:column;justify-content:space-between;padding:2px 0;">'
         f'<div>'
-        f'<span style="font-size:42px;font-weight:800;color:#111827;letter-spacing:-1px;line-height:1;">{fmt_int(total_berita)}</span>'
-        f'<span style="font-size:13px;color:#6B7280;margin-left:8px;">total berita</span>'
+        f'<div style="font-size:16.5px;font-weight:700;color:#111827;line-height:1.25;">Ringkasan pemberitaan</div>'
+        f'<div style="font-size:12px;color:#6B7280;margin-top:4px;">Periode: {escape_html(periode_ringkasan_text)}</div>'
         f'</div>'
-        f'<div style="background:{hl_bg};border:1px solid {hl_border};border-radius:10px;padding:10px 16px;text-align:right;">'
-        f'<div style="font-size:9.5px;font-weight:700;letter-spacing:0.6px;color:{hl_title_c};text-transform:uppercase;margin-bottom:2px;">OPERATOR TERBANYAK</div>'
-        f'<div style="font-size:12.5px;font-weight:700;color:{hl_val_c};">{top_callout_text}</div>'
+        f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;padding:22px 0;">'
+        f'<div>'
+        f'<span style="font-size:50px;font-weight:800;color:#111827;letter-spacing:-1.2px;line-height:1;">{fmt_int(total_berita)}</span>'
+        f'<span style="font-size:14px;color:#6B7280;margin-left:9px;">total berita</span>'
+        f'</div>'
+        f'<div style="background:{hl_bg};border:1px solid {hl_border};border-radius:11px;padding:13px 18px;text-align:right;">'
+        f'<div style="font-size:9.5px;font-weight:700;letter-spacing:0.6px;color:{hl_title_c};text-transform:uppercase;margin-bottom:3px;">OPERATOR TERBANYAK</div>'
+        f'<div style="font-size:13px;font-weight:700;color:{hl_val_c};">{top_callout_text}</div>'
         f'</div>'
         f'</div>'
         f'{"".join(mini_cols_html)}'
@@ -1271,7 +1361,7 @@ with col_sov_dark:
       )
 
     st.markdown(
-        f'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;gap:8px;">'
+        f'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;gap:8px;">'
         f'<div>'
         f'<div style="font-size:9.5px;font-weight:700;letter-spacing:0.8px;color:#94B8A5;text-transform:uppercase;margin-bottom:3px;">AREA 4</div>'
         f'<div style="font-size:17px;font-weight:700;color:#FFFFFF;">Share of voice</div>'
@@ -1284,7 +1374,7 @@ with col_sov_dark:
     labels_sov, values_sov, colors_sov = get_sorted_donut_data(df_date_only["operator"])
 
     if donut_hl_op:
-      pulls_sov = [0.07 if lbl == donut_hl_op else 0.0 for lbl in labels_sov]
+      pulls_sov = [0.06 if lbl == donut_hl_op else 0.0 for lbl in labels_sov]
       opacities_sov = [1.0 if lbl == donut_hl_op else 0.28 for lbl in labels_sov]
       center_val = int(counts_area.get(donut_hl_op, 0))
       center_sub = f"{donut_hl_op} ({fmt_pct(center_val, total_area_date)})"
@@ -1300,107 +1390,240 @@ with col_sov_dark:
       r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
       rgba_colors.append(f"rgba({r},{g},{b},{op_val})")
 
-    dc1, dc2 = st.columns([1.0, 1.12])
-    with dc1:
-      fig_sov = go.Figure(
-          data=[
-              go.Pie(
-                  labels=labels_sov,
-                  values=values_sov,
-                  customdata=labels_sov,
-                  hole=0.68,
-                  pull=pulls_sov,
-                  marker=dict(
-                      colors=rgba_colors,
-                      line=dict(color="#193528", width=2.5),
-                  ),
-                  textinfo="none",
-                  hovertemplate="<b>%{label}</b><br>%{value} berita (%{percent})<extra></extra>",
-                  sort=False,
-                  direction="clockwise",
-                  rotation=0,
-              )
-          ]
-      )
+    fig_height = 280
+    margin_t, margin_b, margin_l, margin_r = 4, 4, 2, 2
+    inner_h = fig_height - margin_t - margin_b
+    ref_inner_w = 528.0
 
-      fig_sov.update_layout(
-          showlegend=False,
-          clickmode="event+select",
-          margin=dict(t=6, b=6, l=4, r=4),
-          height=162,
-          paper_bgcolor="rgba(0,0,0,0)",
-          plot_bgcolor="rgba(0,0,0,0)",
-          annotations=[
-              dict(
-                  text=(
-                      f"<b style='color:#FFFFFF;'>{fmt_int(center_val)}</b><br>"
-                      f"<span style='font-size:9.5px; color:#94B8A5;'>{center_sub}</span>"
-                  ),
-                  x=0.5,
-                  y=0.5,
-                  xanchor="center",
-                  yanchor="middle",
-                  showarrow=False,
-                  font=dict(size=18, color="#FFFFFF", family="Inter"),
-              )
-          ],
-      )
-      sel_sov = st.plotly_chart(
-          fig_sov,
-          use_container_width=True,
-          key=f"chart_sov_dark_{st.session_state.chart_nonce}",
-          on_select="rerun",
-          selection_mode="points",
-          config={"displayModeBar": False},
-      )
-      if (
-          sel_sov
-          and "selection" in sel_sov
-          and sel_sov["selection"]["points"]
-          and total_area_date > 0
-      ):
-        pt = sel_sov["selection"]["points"][0]
-        clicked_donut_op = pt.get("label") or pt.get("customdata")
-        if not clicked_donut_op:
-          p_num = pt.get("point_number")
-          if p_num is None:
-            p_num = pt.get("pointIndex")
-          if p_num is not None and 0 <= int(p_num) < len(labels_sov):
-            clicked_donut_op = labels_sov[int(p_num)]
-        if clicked_donut_op:
-          queue_slice_selection(clicked_donut_op, region_name="Area 4")
+    domain_x0, domain_x1 = 0.25, 0.75
+    domain_y0, domain_y1 = 0.08, 0.90
+    donut_cx = (domain_x0 + domain_x1) / 2.0
+    donut_cy = (domain_y0 + domain_y1) / 2.0
+    r_y = (domain_y1 - domain_y0) / 2.0
+    r_x = (r_y * inner_h) / ref_inner_w
 
-    with dc2:
-      leg_rows = ['<div style="padding-top:12px;">']
-      for op in OPERATOR_ORDER:
-        c_op = int(counts_area.get(op, 0))
-        dot = OPERATOR_COLORS.get(op.lower(), "#94A3B8")
-        pct_op = fmt_pct(c_op, total_area_date)
-        is_hl_leg = donut_hl_op == op
-        row_style = (
-            "background:rgba(255,255,255,0.11);border-radius:7px;padding:5px 8px;margin:2px -8px;"
-            if is_hl_leg
-            else ("padding:5px 0;opacity:0.42;" if donut_hl_op else "padding:5px 0;")
+    callout_shapes = []
+    callout_annotations = [
+        dict(
+            text=(
+                f"<b style='color:#FFFFFF;'>{fmt_int(center_val)}</b><br>"
+                f"<span style='font-size:11px; color:#94B8A5;'>{center_sub}</span>"
+            ),
+            x=donut_cx,
+            y=donut_cy,
+            xref="paper",
+            yref="paper",
+            xanchor="center",
+            yanchor="middle",
+            showarrow=False,
+            font=dict(size=26, color="#FFFFFF", family="Inter"),
         )
-        leg_rows.append(
-            f'<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;{row_style}">'
-            f'<div style="display:flex;align-items:center;gap:7px;color:#E2E8F0;">'
-            f'<span style="width:7px;height:7px;border-radius:50%;background:{dot};display:inline-block;flex-shrink:0;"></span>'
-            f'<span>{op}</span>'
-            f'</div>'
-            f'<span style="font-weight:700;color:#FFFFFF;">{pct_op}</span>'
-            f'</div>'
+    ]
+
+    if total_area_date > 0:
+      sum_vals = sum(values_sov) or 1
+      cum_frac = 0.0
+      slice_items = []
+
+      for lbl, val, hex_c, op_val in zip(labels_sov, values_sov, colors_sov, opacities_sov):
+        frac = val / sum_vals
+        mid_frac = cum_frac + (frac / 2.0)
+        cum_frac += frac
+
+        theta = (math.pi / 2.0) - (2.0 * math.pi * mid_frac)
+        cos_t = math.cos(theta)
+        sin_t = math.sin(theta)
+        side = "right" if cos_t >= 0 else "left"
+
+        slice_items.append({
+            "label": lbl,
+            "val": val,
+            "pct_str": fmt_pct(val, total_area_date),
+            "line_hex": get_donut_line_color(lbl, hex_c),
+            "opacity": op_val,
+            "mid_frac": mid_frac,
+            "cos_t": cos_t,
+            "sin_t": sin_t,
+            "side": side,
+            "flipped": False,
+        })
+
+      right_items = [it for it in slice_items if it["side"] == "right"]
+      left_items = [it for it in slice_items if it["side"] == "left"]
+      if len(slice_items) >= 3 and len(right_items) == 1 and len(left_items) >= 2:
+        top_left_candidate = max(left_items, key=lambda it: it["mid_frac"])
+        if top_left_candidate["mid_frac"] >= 0.94:
+          top_left_candidate["side"] = "right"
+          top_left_candidate["flipped"] = True
+
+      def resolve_side_y(items, min_y=0.09, max_y=0.94, min_gap=0.22):
+        if not items:
+          return
+        for it in items:
+          raw_y = donut_cy + (1.06 * r_y * it["sin_t"])
+          if it["flipped"]:
+            raw_y = max(raw_y, donut_cy + r_y + 0.025)
+          it["y_elbow"] = max(min_y, min(max_y, raw_y))
+        items.sort(key=lambda it: it["y_elbow"], reverse=True)
+        for i in range(1, len(items)):
+          if items[i - 1]["y_elbow"] - items[i]["y_elbow"] < min_gap:
+            items[i]["y_elbow"] = items[i - 1]["y_elbow"] - min_gap
+        if items[-1]["y_elbow"] < min_y:
+          shift = min_y - items[-1]["y_elbow"]
+          for it in items:
+            it["y_elbow"] = min(max_y, it["y_elbow"] + shift)
+        for i in range(len(items) - 2, -1, -1):
+          if items[i]["y_elbow"] - items[i + 1]["y_elbow"] < min_gap:
+            items[i]["y_elbow"] = min(max_y, items[i + 1]["y_elbow"] + min_gap)
+
+      resolve_side_y([it for it in slice_items if it["side"] == "right"])
+      resolve_side_y([it for it in slice_items if it["side"] == "left"])
+
+      x_end_right = 0.78
+      x_end_left = 0.22
+
+      for it in slice_items:
+        x0 = donut_cx + (0.87 * r_x * it["cos_t"])
+        y0 = donut_cy + (0.87 * r_y * it["sin_t"])
+        y_el = it["y_elbow"]
+
+        if it["flipped"]:
+          x_bend = donut_cx + 0.015
+        else:
+          x_bend = donut_cx + (1.06 * r_x * it["cos_t"])
+
+        dy_norm = (y_el - donut_cy) / r_y
+        if abs(dy_norm) < 1.05:
+          min_dx = r_x * math.sqrt(max(0.0, 1.03**2 - dy_norm**2)) + 0.008
+          if it["side"] == "right":
+            x_bend = max(x_bend, donut_cx + min_dx)
+          else:
+            x_bend = min(x_bend, donut_cx - min_dx)
+
+        if it["side"] == "right":
+          x_bend = min(x_bend, x_end_right - 0.018)
+          x_end = x_end_right
+          x_anchor = "left"
+          txt_align = "left"
+          x_shift = 4
+        else:
+          x_bend = max(x_bend, x_end_left + 0.018)
+          x_end = x_end_left
+          x_anchor = "right"
+          txt_align = "right"
+          x_shift = -4
+
+        lh = it["line_hex"].lstrip("#")
+        lr, lg, lb = int(lh[0:2], 16), int(lh[2:4], 16), int(lh[4:6], 16)
+        line_rgba = f"rgba({lr},{lg},{lb},{it['opacity']})"
+        name_rgba = f"rgba(248,250,252,{it['opacity']})"
+        sub_rgba = f"rgba(184,208,194,{it['opacity']})"
+
+        callout_shapes.append(
+            dict(
+                type="path",
+                xref="paper",
+                yref="paper",
+                path=(
+                    f"M {x0:.4f},{y0:.4f} "
+                    f"L {x_bend:.4f},{y_el:.4f} "
+                    f"L {x_end:.4f},{y_el:.4f}"
+                ),
+                line=dict(color=line_rgba, width=1.0),
+                layer="below",
+            )
         )
-      leg_rows.append("</div>")
-      st.markdown("".join(leg_rows), unsafe_allow_html=True)
+        callout_annotations.append(
+            dict(
+                x=x_end,
+                y=y_el,
+                xref="paper",
+                yref="paper",
+                xanchor=x_anchor,
+                yanchor="middle",
+                xshift=x_shift,
+                align=txt_align,
+                showarrow=False,
+                text=(
+                    f"<b style='color:{name_rgba};font-size:10px;'>{it['label']}</b><br>"
+                    f"<span style='color:{sub_rgba};font-size:8.5px;'>"
+                    f"{fmt_int(it['val'])} · {it['pct_str']}</span>"
+                ),
+                font=dict(family="Inter"),
+            )
+        )
+
+    fig_sov = go.Figure(
+        data=[
+            go.Pie(
+                labels=labels_sov,
+                values=values_sov,
+                customdata=labels_sov,
+                domain=dict(x=[domain_x0, domain_x1], y=[domain_y0, domain_y1]),
+                hole=0.60,
+                pull=pulls_sov,
+                marker=dict(
+                    colors=rgba_colors,
+                    line=dict(color="#193528", width=2.5),
+                ),
+                textinfo="none",
+                hovertemplate="<b>%{label}</b><br>%{value} berita (%{percent})<extra></extra>",
+                sort=False,
+                direction="clockwise",
+                rotation=0,
+            )
+        ]
+    )
+
+    fig_sov.update_layout(
+        showlegend=False,
+        clickmode="event+select",
+        margin=dict(t=margin_t, b=margin_b, l=margin_l, r=margin_r),
+        height=fig_height,
+        shapes=callout_shapes,
+        annotations=callout_annotations,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        hoverlabel=dict(
+            bgcolor="#111827",
+            font_size=11.5,
+            font_family="Inter",
+            font_color="#FFFFFF",
+        ),
+    )
+
+    sel_sov = st.plotly_chart(
+        fig_sov,
+        use_container_width=True,
+        key=f"chart_sov_dark_{st.session_state.chart_nonce}",
+        on_select="rerun",
+        selection_mode="points",
+        config={"displayModeBar": False},
+    )
+    if (
+        sel_sov
+        and "selection" in sel_sov
+        and sel_sov["selection"]["points"]
+        and total_area_date > 0
+    ):
+      pt = sel_sov["selection"]["points"][0]
+      clicked_donut_op = pt.get("label") or pt.get("customdata")
+      if not clicked_donut_op:
+        p_num = pt.get("point_number")
+        if p_num is None:
+          p_num = pt.get("pointIndex")
+        if p_num is not None and 0 <= int(p_num) < len(labels_sov):
+          clicked_donut_op = labels_sov[int(p_num)]
+      if clicked_donut_op:
+        queue_slice_selection(clicked_donut_op, region_name="Area 4")
 
 # ==============================================================================
-# 4. SECTION: SHARE OF VOICE PER WILAYAH (THICK ROUNDED PILL BARS + TOP HOVER)
+# 4. SECTION: SHARE OF VOICE PER REGION (BATANG GEMUK + PERSEN DI SLICE + KATEGORI)
 # ==============================================================================
 st.markdown(
     '<div class="sec-block-header">'
-    '<div class="sec-block-title">Share of voice per wilayah</div>'
-    '<div class="sec-block-sub">Bandingkan komposisi operator dan volume berita antarwilayah. Klik potongan batang untuk menyorot operator &amp; wilayah.</div>'
+    '<div class="sec-block-title">Share of voice per region</div>'
+    '<div class="sec-block-sub">Bandingkan komposisi operator dan volume berita antarregion. Klik potongan batang untuk menyorot operator &amp; region.</div>'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -1412,7 +1635,7 @@ with st.container(border=True, key="card_wilayah_all"):
   if active_op and active_reg:
     if active_reg == "Area 4":
       df_hl_scope = df_wilayah_comp
-      scope_label = "Seluruh Wilayah (Area 4)"
+      scope_label = "Seluruh Region (Area 4)"
     else:
       df_hl_scope = df_wilayah_comp[
           df_wilayah_comp["wilayah"].str.lower() == active_reg.lower()
@@ -1428,30 +1651,30 @@ with st.container(border=True, key="card_wilayah_all"):
         f'<div style="display:flex;align-items:center;gap:8px;color:#374151;">'
         f'<span style="width:8px;height:8px;border-radius:50%;background:{dot_op};display:inline-block;"></span>'
         f'<span>Sorotan aktif: <b style="color:#111827;">{active_op}</b> di <b style="color:#111827;">{scope_label}</b></span>'
-        f'<span style="background:{hl_p_bg};color:{hl_p_fg};font-weight:700;padding:2px 8px;border-radius:6px;font-size:11px;">'
+        f'<span style="background:{hl_p_bg};color:{hl_p_fg};font-weight:700;padding:2px 8px;border-radius:6px;font-size:14.5px;">'
         f'{fmt_int(cnt_scope)} berita ({fmt_pct(cnt_scope, tot_scope)})'
         f'</span>'
         f'</div>'
-        f'<span style="font-size:11px;color:#6B7280;">Klik ulang slice yang sama untuk menampilkan semua operator</span>'
+        f'<span style="font-size:14.5px;color:#6B7280;">Klik ulang slice yang sama untuk menampilkan semua operator</span>'
         f'</div>',
         unsafe_allow_html=True,
     )
 
-  h1, h2, h3, h4, h5, h6, h7 = st.columns([1.15, 0.65, 3.05, 0.78, 0.78, 0.78, 0.78])
+  h1, h2, h3, h4, h5, h6, h7 = st.columns(REGION_TABLE_COLS)
   with h1:
-    st.markdown('<div class="wil-header-row">Wilayah</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wil-header-row">Region</div>', unsafe_allow_html=True)
   with h2:
     st.markdown('<div class="wil-header-row" style="text-align:right;">Berita</div>', unsafe_allow_html=True)
   with h3:
     st.markdown('<div class="wil-header-row">Komposisi share of voice</div>', unsafe_allow_html=True)
   with h4:
-    st.markdown('<div class="wil-header-row" style="text-align:center;"><span style="color:#DC2626;margin-right:4px;">●</span>Telkomsel</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wil-header-row" style="text-align:center;">Corporate Image</div>', unsafe_allow_html=True)
   with h5:
-    st.markdown('<div class="wil-header-row" style="text-align:center;"><span style="color:#1E3A8A;margin-right:4px;">●</span>XLSmart</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wil-header-row" style="text-align:center;">Network</div>', unsafe_allow_html=True)
   with h6:
-    st.markdown('<div class="wil-header-row" style="text-align:center;"><span style="color:#EA580C;margin-right:4px;">●</span>Indosat</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wil-header-row" style="text-align:center;">Sales</div>', unsafe_allow_html=True)
   with h7:
-    st.markdown('<div class="wil-header-row" style="text-align:center;"><span style="color:#94A3B8;margin-right:4px;">●</span>Lainnya</div>', unsafe_allow_html=True)
+    st.markdown('<div class="wil-header-row" style="text-align:center;">Others</div>', unsafe_allow_html=True)
 
   wil_specs = [
       ("Sulawesi", ""),
@@ -1470,14 +1693,13 @@ with st.container(border=True, key="card_wilayah_all"):
     )
     tot_w = len(df_w)
     op_c = {op: int((df_w["operator"] == op).sum()) for op in OPERATOR_ORDER}
-    dominant_op = max(OPERATOR_ORDER, key=lambda o: op_c[o]) if tot_w > 0 else None
 
-    if active_op and (active_reg == wil_name or active_reg == "Area 4"):
-      pill_target_op = active_op
-    else:
-      pill_target_op = dominant_op
+    # Kuantitas kategori berita mengikuti checkbox operator aktif
+    df_w_cat = df_w[df_w["operator"].isin(operators)]
+    cat_c = {cat: int((df_w_cat["kategori berita"] == cat).sum()) for cat in REGION_CAT_ORDER}
+    max_cat_w = max(cat_c.values()) if cat_c else 0
 
-    r1, r2, r3, r4, r5, r6, r7 = st.columns([1.15, 0.65, 3.05, 0.78, 0.78, 0.78, 0.78])
+    r1, r2, r3, r4, r5, r6, r7 = st.columns(REGION_TABLE_COLS)
 
     with r1:
       sub_html = (
@@ -1485,10 +1707,10 @@ with st.container(border=True, key="card_wilayah_all"):
           if wil_sub
           else ""
       )
-      pad_top = "22px" if wil_sub else "29px"
+      pad_top = "18px" if wil_sub else "26px"
       st.markdown(
           f'<div style="padding-top:{pad_top};padding-left:8px;">'
-          f'<div style="font-size:13px;font-weight:700;color:#111827;line-height:1.25;">{wil_name}</div>'
+          f'<div style="font-size:17px;font-weight:700;color:#111827;line-height:1.25;">{wil_name}</div>'
           f'{sub_html}'
           f'</div>',
           unsafe_allow_html=True,
@@ -1496,19 +1718,20 @@ with st.container(border=True, key="card_wilayah_all"):
 
     with r2:
       st.markdown(
-          f'<div style="padding-top:29px;padding-right:8px;text-align:right;font-size:13px;font-weight:700;color:#111827;">{fmt_int(tot_w)}</div>',
+          f'<div style="padding-top:26px;padding-right:8px;text-align:right;font-size:17px;font-weight:700;color:#111827;">{fmt_int(tot_w)}</div>',
           unsafe_allow_html=True,
       )
 
     with r3:
       fig_bar = go.Figure()
       bar_shapes = []
-      bar_y0, bar_y1 = 0.22, 0.72
+      bar_annotations = []
+      bar_y0, bar_y1 = 0.15, 0.85
 
       if tot_w > 0:
         non_zero_ops = [op for op in OPERATOR_ORDER if op_c[op] > 0]
         cum_pct = 0.0
-        for idx_op, op in enumerate(OPERATOR_ORDER):
+        for op in OPERATOR_ORDER:
           c_val = op_c[op]
           pct_val = (c_val / tot_w) * 100
           pct_str = fmt_pct(c_val, tot_w)
@@ -1529,7 +1752,7 @@ with st.container(border=True, key="card_wilayah_all"):
 
           mid_x = cum_pct + (pct_val / 2.0)
 
-          # Bar vertikal transparan selebar segmen: hover penuh & panah tooltip menunjuk ke bawah
+          # Bar transparan selebar segmen untuk hover penuh & klik pilih operator
           fig_bar.add_trace(
               go.Bar(
                   name=op,
@@ -1573,6 +1796,30 @@ with st.container(border=True, key="card_wilayah_all"):
                     layer="above",
                 )
             )
+
+            # Tampilkan persentase di dalam slice bila ruang cukup (>= 7,5%)
+            if pct_val >= 7.5:
+              inside_lbl = "100%" if pct_val >= 99.95 else f"{pct_val:.1f}%".replace(".", ",")
+              if seg_opacity < 0.5:
+                lbl_color = "rgba(31,41,55,0.55)"
+              elif op == "Indosat":
+                lbl_color = "#111827"
+              else:
+                lbl_color = "#FFFFFF"
+
+              bar_annotations.append(
+                  dict(
+                      x=(seg_x0 + seg_x1) / 2.0,
+                      y=(bar_y0 + bar_y1) / 2.0,
+                      xref="x",
+                      yref="y",
+                      text=f"<b>{inside_lbl}</b>",
+                      showarrow=False,
+                      xanchor="center",
+                      yanchor="middle",
+                      font=dict(size=10, color=lbl_color, family="Inter"),
+                  )
+              )
           cum_pct += pct_val
       else:
         fig_bar.add_trace(
@@ -1600,9 +1847,10 @@ with st.container(border=True, key="card_wilayah_all"):
       fig_bar.update_layout(
           barmode="overlay",
           clickmode="event+select",
-          height=58,
-          margin=dict(t=24, b=6, l=2, r=6),
+          height=64,
+          margin=dict(t=14, b=10, l=2, r=6),
           shapes=bar_shapes,
+          annotations=bar_annotations,
           paper_bgcolor="rgba(0,0,0,0)",
           plot_bgcolor="rgba(0,0,0,0)",
           xaxis=dict(
@@ -1656,21 +1904,20 @@ with st.container(border=True, key="card_wilayah_all"):
           if chosen_op:
             queue_slice_selection(chosen_op, region_name=wil_name)
 
-    for col_cell, op in zip([r4, r5, r6, r7], OPERATOR_ORDER):
+    for col_cell, cat_name in zip([r4, r5, r6, r7], REGION_CAT_ORDER):
       with col_cell:
-        c_val = op_c[op]
-        pct_txt = fmt_pct(c_val, tot_w)
-        if pill_target_op == op and c_val > 0:
-          pill_bg, pill_fg = OPERATOR_PILL_STYLES.get(op, ("#F1F5F9", "#334155"))
+        c_val = cat_c[cat_name]
+        cnt_txt = fmt_int(c_val)
+        if max_cat_w > 0 and c_val == max_cat_w:
           st.markdown(
-              f'<div style="padding-top:26px;text-align:center;">'
-              f'<span style="background:{pill_bg};color:{pill_fg};font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:6px;display:inline-block;">{pct_txt}</span>'
+              f'<div style="padding-top:22px;text-align:center;">'
+              f'<span style="background:#F1F5F9;border:1px solid #E2E8F0;color:#334155;font-size:15px;font-weight:700;padding:3px 10px;border-radius:6px;display:inline-block;">{cnt_txt}</span>'
               f'</div>',
               unsafe_allow_html=True,
           )
         else:
           st.markdown(
-              f'<div style="padding-top:29px;text-align:center;font-size:12px;color:#374151;">{pct_txt}</div>',
+              f'<div style="padding-top:26px;text-align:center;font-size:16px;color:#374151;">{cnt_txt}</div>',
               unsafe_allow_html=True,
           )
 
@@ -1785,7 +2032,7 @@ with t_head1:
   st.markdown(
       '<div>'
       '<div style="font-size:18px;font-weight:700;color:#111827;line-height:1.25;">Daftar berita</div>'
-      '<div style="font-size:12px;color:#6B7280;margin-top:2px;margin-bottom:10px;">Rincian pemberitaan sesuai pilihan wilayah, periode, dan operator.</div>'
+      '<div style="font-size:12px;color:#6B7280;margin-top:2px;margin-bottom:10px;">Rincian pemberitaan sesuai pilihan region, periode, dan operator.</div>'
       '</div>',
       unsafe_allow_html=True,
   )
@@ -1859,7 +2106,7 @@ with st.container(border=True, key="card_tabel"):
         f'<col style="width:130px;">'
         f'</colgroup>'
         f'<thead><tr>'
-        f'<th>No.</th><th>Judul berita</th><th>Operator</th><th>Sumber berita</th><th>Tanggal</th><th>Wilayah</th><th>Kategori berita</th>'
+        f'<th>No.</th><th>Judul berita</th><th>Operator</th><th>Sumber berita</th><th>Tanggal</th><th>Region</th><th>Kategori berita</th>'
         f'</tr></thead>'
         f'<tbody>{"".join(table_rows)}</tbody>'
         f'</table></div>',
@@ -1877,7 +2124,7 @@ with st.container(border=True, key="card_tabel"):
     st.info("Tidak ada data berita yang cocok dengan filter yang dipilih.")
 
 # ==============================================================================
-# 7. SECTION: ANALISIS & STRATEGI MINGGUAN (SINKRON DENGAN GOOGLE APPS SCRIPT AI)
+# 7. SECTION: ANALISIS & STRATEGI MINGGUAN (GRAFIK DINAMIS BERDASARKAN PERIODE NAVBAR)
 # ==============================================================================
 st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
 
@@ -1886,7 +2133,7 @@ with col_an_title:
   st.markdown(
       '<div>'
       '<div class="sec-block-title">Analisis &amp; strategi mingguan</div>'
-      '<div class="sec-block-sub" style="margin-bottom:12px;">Diagnostik 7 hari terakhir (sinkron dengan data AI) &amp; rekomendasi taktis menuju ≥70% Share of Voice.</div>'
+      '<div class="sec-block-sub" style="margin-bottom:12px;">Dinamika pemberitaan, sebaran judul per operator, dan prioritas penguatan kategori.</div>'
       '</div>',
       unsafe_allow_html=True,
   )
@@ -1902,53 +2149,80 @@ with col_an_meta:
       unsafe_allow_html=True,
   )
 
-df_7d = pd.DataFrame()
-if "tanggal" in df.columns and df["tanggal"].notna().any():
-  df_valid_dt = df[df["tanggal"].notna()].copy()
-  df_valid_dt["tgl_day"] = df_valid_dt["tanggal"].dt.normalize()
-  latest_7d = df_valid_dt["tgl_day"].max()
-  start_7d = latest_7d - pd.Timedelta(days=6)
-  df_7d = df_valid_dt[
-      (df_valid_dt["tgl_day"] >= start_7d)
-      & (df_valid_dt["tgl_day"] <= latest_7d)
-  ].copy()
+# Basis data grafik diagnostik: dinamis mengikuti PERIODE navbar saja (semua region & operator)
+df_diag = pd.DataFrame()
+diag_start, diag_end = selected_start, selected_end
+if "tanggal" in df_date_only.columns and df_date_only["tanggal"].notna().any():
+  df_diag = df_date_only[df_date_only["tanggal"].notna()].copy()
+  df_diag["tgl_day"] = df_diag["tanggal"].dt.normalize()
+  if diag_start is None or diag_end is None:
+    diag_start = df_diag["tgl_day"].min()
+    diag_end = df_diag["tgl_day"].max()
 
 with st.container(border=True, key="card_diag_1"):
   st.markdown(
-      '<div style="font-size:15.5px;font-weight:700;color:#111827;">Tren harian 7 hari terakhir</div>'
-      '<div style="font-size:11.5px;color:#6B7280;margin-top:2px;margin-bottom:6px;">'
-      'Deteksi pola PR blast serentak vs. rilis organik harian di seluruh Area 4</div>',
+      f'<div style="font-size:15.5px;font-weight:700;color:#111827;">Tren pemberitaan harian</div>'
+      f'<div style="font-size:11.5px;color:#6B7280;margin-top:2px;margin-bottom:6px;">'
+      f'Deteksi pola PR blast serentak vs. rilis organik harian di seluruh Area 4 · {escape_html(periode_ringkasan_text)}</div>',
       unsafe_allow_html=True,
   )
-  if not df_7d.empty:
-    date_axis = pd.date_range(start_7d, latest_7d, freq="D")
-    x_labels = [f"{d.day:02d} {BULAN_ID[d.month - 1]}" for d in date_axis]
+  if not df_diag.empty and diag_start is not None and diag_end is not None:
+    date_axis = pd.date_range(diag_start, diag_end, freq="D")
+    num_days = len(date_axis)
+    show_point_labels = num_days <= 14
+    cross_year = diag_start.year != diag_end.year
+    x_labels = [
+        f"{d.day:02d} {BULAN_ID[d.month - 1]}"
+        + (f" '{str(d.year)[2:]}" if cross_year else "")
+        for d in date_axis
+    ]
+
     fig_trend = go.Figure()
     for op_name in OPERATOR_ORDER:
-      sub_op = df_7d[df_7d["operator"] == op_name]
+      sub_op = df_diag[df_diag["operator"] == op_name]
       counts_by_day = sub_op.groupby("tgl_day").size()
       y_vals = [int(counts_by_day.get(d, 0)) for d in date_axis]
       op_hex = OPERATOR_COLORS[op_name.lower()]
-      fig_trend.add_trace(
-          go.Scatter(
-              x=x_labels,
-              y=y_vals,
-              name=op_name,
-              mode="lines+markers+text",
-              text=[str(v) if v > 0 else "" for v in y_vals],
-              textposition="top center",
-              textfont=dict(size=10, color=op_hex, family="Inter"),
-              line=dict(
-                  color=op_hex,
-                  width=2.8 if op_name == "Telkomsel" else 2.0,
-              ),
-              marker=dict(size=7),
-              hovertemplate=f"<b>{op_name}</b>: %{{y}} berita<extra></extra>",
-          )
+
+      scatter_kwargs = dict(
+          x=x_labels,
+          y=y_vals,
+          name=op_name,
+          line=dict(
+              color=op_hex,
+              width=2.8 if op_name == "Telkomsel" else 2.0,
+          ),
+          marker=dict(size=7 if show_point_labels else 5),
+          hovertemplate=f"<b>{op_name}</b>: %{{y}} berita<extra></extra>",
       )
+      if show_point_labels:
+        scatter_kwargs.update(
+            mode="lines+markers+text",
+            text=[str(v) if v > 0 else "" for v in y_vals],
+            textposition="top center",
+            textfont=dict(
+                size=10,
+                color="#A16207" if op_name == "Indosat" else op_hex,
+                family="Inter",
+            ),
+        )
+      else:
+        scatter_kwargs["mode"] = "lines+markers"
+
+      fig_trend.add_trace(go.Scatter(**scatter_kwargs))
+
+    xaxis_cfg = dict(
+        showgrid=False,
+        tickfont=dict(size=11 if num_days <= 14 else 10, color="#4B5563"),
+    )
+    if num_days > 14:
+      xaxis_cfg["nticks"] = 15
+    if num_days > 20:
+      xaxis_cfg["tickangle"] = -25
+
     fig_trend.update_layout(
-        height=225,
-        margin=dict(t=32, b=8, l=12, r=12),
+        height=230,
+        margin=dict(t=32, b=16 if num_days > 20 else 8, l=12, r=12),
         font=dict(family="Inter", color="#374151"),
         legend=dict(
             orientation="h",
@@ -1957,7 +2231,7 @@ with st.container(border=True, key="card_diag_1"):
             x=0,
             font=dict(size=11, family="Inter"),
         ),
-        xaxis=dict(showgrid=False, tickfont=dict(size=11, color="#4B5563")),
+        xaxis=xaxis_cfg,
         yaxis=dict(
             showgrid=True,
             gridcolor="#F3F4F6",
@@ -1981,28 +2255,28 @@ with st.container(border=True, key="card_diag_1"):
         config={"displayModeBar": False},
     )
   else:
-    st.info("Data 7 hari terakhir belum tersedia.")
+    st.info("Data pemberitaan pada periode yang dipilih belum tersedia.")
 
 st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
 
-d2, d3 = st.columns(2)
+d2, _ = st.columns(2)
 
 with d2:
   with st.container(border=True, key="card_diag_2"):
     st.markdown(
-        '<div style="font-size:15.5px;font-weight:700;color:#111827;">Battleground kategori (Target 70%)</div>'
-        '<div style="font-size:11.5px;color:#6B7280;margin-top:2px;margin-bottom:4px;">'
-        'Pangsa operator per topik terhadap garis batas 70%</div>',
+        f'<div style="font-size:15.5px;font-weight:700;color:#111827;">Battleground kategori (Target 70%)</div>'
+        f'<div style="font-size:11.5px;color:#6B7280;margin-top:2px;margin-bottom:4px;">'
+        f'Pangsa operator per topik terhadap garis batas 70% · {escape_html(periode_ringkasan_text)}</div>',
         unsafe_allow_html=True,
     )
-    if not df_7d.empty:
+    if not df_diag.empty:
       cat_order = ["Others", "Network", "Sales", "Corporate Image"]
       fig_battle = go.Figure()
       for op_name in OPERATOR_ORDER:
         pcts = []
         raw_cnts = []
         for c_name in cat_order:
-          c_sub = df_7d[df_7d["kategori berita"] == c_name]
+          c_sub = df_diag[df_diag["kategori berita"] == c_name]
           tot_c = len(c_sub)
           cnt_op = len(c_sub[c_sub["operator"] == op_name])
           pct_op = (cnt_op / tot_c * 100.0) if tot_c > 0 else 0.0
@@ -2023,7 +2297,12 @@ with d2:
                 textposition="inside",
                 insidetextanchor="middle",
                 constraintext="none",
-                textfont=dict(size=9.5, color="#FFFFFF", weight="bold", family="Inter"),
+                textfont=dict(
+                    size=9.5,
+                    color="#111827" if op_name == "Indosat" else "#FFFFFF",
+                    weight="bold",
+                    family="Inter",
+                ),
                 customdata=raw_cnts,
                 hovertemplate=(
                     f"<b>{op_name}</b><br>%{{y}}: %{{x:.1f}}% (%{{customdata}}"
@@ -2072,103 +2351,7 @@ with d2:
           config={"displayModeBar": False},
       )
     else:
-      st.info("Data kategori 7 hari belum tersedia.")
-
-with d3:
-  with st.container(border=True, key="card_diag_3"):
-    st.markdown(
-        '<div style="font-size:15.5px;font-weight:700;color:#111827;">Surplus / defisit kuota 70%</div>'
-        '<div style="font-size:11.5px;color:#6B7280;margin-top:2px;margin-bottom:4px;">'
-        'Selisih berita Telkomsel vs batas minimal 70% per wilayah</div>',
-        unsafe_allow_html=True,
-    )
-    if not df_7d.empty:
-      scopes = [
-          ("Puma", df_7d[df_7d["wilayah"] == "Puma"]),
-          ("Kalimantan", df_7d[df_7d["wilayah"] == "Kalimantan"]),
-          ("Sulawesi", df_7d[df_7d["wilayah"] == "Sulawesi"]),
-      ]
-      y_scopes = []
-      deltas = []
-      bar_colors = []
-      bar_texts = []
-      hover_infos = []
-
-      for label_sc, df_sc in scopes:
-        tsel_n = len(df_sc[df_sc["operator"] == "Telkomsel"])
-        comp_n = len(df_sc) - tsel_n
-        needed_min = math.ceil((0.7 / 0.3) * comp_n)
-        delta_n = tsel_n - needed_min
-        share_now = (tsel_n / len(df_sc) * 100.0) if len(df_sc) > 0 else 0.0
-
-        y_scopes.append(label_sc)
-        deltas.append(delta_n)
-        bar_colors.append("#16A34A" if delta_n >= 0 else "#DC2626")
-        bar_texts.append(f"+{delta_n}" if delta_n > 0 else f"{delta_n}")
-        hover_infos.append(
-            f"Telkomsel: {tsel_n}/{len(df_sc)} ({share_now:.1f}%)<br>"
-            f"Batas Min 70%: {needed_min} berita"
-        )
-
-      max_abs = max([abs(v) for v in deltas] + [5])
-      fig_quota = go.Figure(
-          data=[
-              go.Bar(
-                  y=y_scopes,
-                  x=deltas,
-                  orientation="h",
-                  width=0.54,
-                  marker=dict(color=bar_colors, line=dict(width=0)),
-                  text=bar_texts,
-                  textposition="outside",
-                  cliponaxis=False,
-                  textfont=dict(size=11, color="#111827", weight="bold", family="Inter"),
-                  customdata=hover_infos,
-                  hovertemplate=(
-                      "<b>%{y}</b><br>Selisih Kuota: %{text}"
-                      " berita<br>%{customdata}<extra></extra>"
-                  ),
-              )
-          ]
-      )
-      fig_quota.add_vline(x=0, line_width=1.5, line_color="#6B7280")
-      fig_quota.add_annotation(
-          x=0,
-          y=1.12,
-          yref="paper",
-          text="Batas 70%",
-          showarrow=False,
-          font=dict(size=10, color="#6B7280", weight="bold", family="Inter"),
-      )
-      fig_quota.update_layout(
-          height=210,
-          margin=dict(t=28, b=6, l=8, r=20),
-          font=dict(family="Inter"),
-          xaxis=dict(
-              range=[-max_abs * 1.4, max_abs * 1.4],
-              showgrid=True,
-              gridcolor="#F3F4F6",
-              tickfont=dict(size=10, color="#6B7280"),
-              zeroline=False,
-          ),
-          yaxis=dict(tickfont=dict(size=11, color="#374151")),
-          hoverlabel=dict(
-              bgcolor="#111827",
-              font_size=11.5,
-              font_family="Inter",
-              font_color="#FFFFFF",
-          ),
-          paper_bgcolor="rgba(0,0,0,0)",
-          plot_bgcolor="rgba(0,0,0,0)",
-      )
-      st.plotly_chart(
-          fig_quota,
-          use_container_width=True,
-          key="chart_diag_quota",
-          config={"displayModeBar": False},
-      )
-    else:
-      st.info("Data wilayah 7 hari belum tersedia.")
+      st.info("Data kategori pada periode yang dipilih belum tersedia.")
 
 st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
 
@@ -2179,7 +2362,7 @@ with a1:
     st.markdown(
         f'<div>'
         f'<div style="font-size:15.5px;font-weight:700;color:#111827;margin-bottom:10px;">'
-        f'1. Peta Dominasi Topik &amp; Pola Sebaran</div>'
+        f'1. Overview Sebaran Judul Berita</div>'
         f'<div class="an-headline-box">{escape_html(weekly_analysis["p1_headline"])}</div>'
         f'{render_bullets_html(weekly_analysis["p1_bullets"])}'
         f'</div>',
@@ -2191,7 +2374,7 @@ with a2:
     st.markdown(
         f'<div>'
         f'<div style="font-size:15.5px;font-weight:700;color:#111827;margin-bottom:10px;">'
-        f'2. Taktik Disrupsi Menuju ≥70% SOV</div>'
+        f'2. Fokus Dorong Kategori Berdasarkan Celah Kompetitor</div>'
         f'<div class="an-headline-box strategy">{escape_html(weekly_analysis["p2_headline"])}</div>'
         f'{render_bullets_html(weekly_analysis["p2_bullets"])}'
         f'</div>',
